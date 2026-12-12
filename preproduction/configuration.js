@@ -1,13 +1,35 @@
 "use strict";
 
 const cleServeur = "revisFacilePreproduction:" + new URL(".", location.href).pathname;
+const cleServeurHistorique = "revisFacileAdresse";
 const formatServeur = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
 const champServeur = document.getElementById("serveur");
 const boutonContinuer = document.getElementById("continuer");
 const etat = document.getElementById("etatConfiguration");
 
+function lireServeurPreproduction() {
+  try {
+    const serveur = localStorage.getItem(cleServeur) || "";
+    return formatServeur.test(serveur) ? serveur : "";
+  } catch {
+    return "";
+  }
+}
+
+function lireServeurHistorique() {
+  try {
+    const serveur = localStorage.getItem(cleServeurHistorique) || "";
+    return formatServeur.test(serveur) ? serveur : "";
+  } catch {
+    return "";
+  }
+}
+
+const serveurPreproduction = lireServeurPreproduction();
 try {
-  champServeur.value = localStorage.getItem(cleServeur) || "";
+  // Une ancienne clé générique ne lance jamais automatiquement une connexion :
+  // l'utilisatrice doit valider le serveur, qui est alors contrôlé comme TEST.
+  champServeur.value = serveurPreproduction || lireServeurHistorique();
 } catch {
   // La configuration reste possible si le stockage de session est autorisé.
 }
@@ -56,6 +78,6 @@ document.getElementById("configuration").addEventListener("submit", evenement =>
   evenement.preventDefault();
   ouvrirPreproduction();
 });
-if (champServeur.value && !new URL(location.href).searchParams.has("configuration")) {
+if (serveurPreproduction && !new URL(location.href).searchParams.has("configuration")) {
   ouvrirPreproduction();
 }

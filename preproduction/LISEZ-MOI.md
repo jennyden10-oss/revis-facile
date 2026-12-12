@@ -20,7 +20,9 @@ Le dépôt de préproduction ne reçoit ni fichier Apps Script ni données Drive
 
 1. Sur ordinateur, ouvre l’adresse HTTPS du nouveau site. Colle l’URL `/exec` du projet **TEST**, puis choisis **Ouvrir la préproduction**. La page vérifie que le serveur a été activé pour la préproduction avant d’afficher la connexion.
 2. Saisis le code familial **de test**. Ouvre un questionnaire fictif. Pour essayer la génération, utilise uniquement les [photos fictives](../kit-test/photos-fictives).
-3. Sur Firefox Android, ouvre la même adresse HTTPS avec les réglages Family Link habituels. Colle la même URL `/exec` du serveur **TEST** à la première visite, puis connecte-toi avec le code de test.
-4. Ferme et rouvre Firefox sur le lien HTTPS pour vérifier la reprise de session. Le navigateur conserve l’adresse du serveur et la session s’il autorise le stockage du site. **Changer le serveur TEST** permet de revenir au formulaire.
+3. Sur Firefox Android, ouvre la même adresse HTTPS avec les réglages Family Link habituels. Colle la même URL `/exec` du serveur **TEST** à la première visite, puis connecte-toi avec le code de test. L’adresse est ensuite mémorisée pour ce site de préproduction seulement.
+4. Ferme et rouvre Firefox sur le lien HTTPS pour vérifier la reprise de session. Le navigateur conserve l’adresse du serveur et la session s’il autorise le stockage du site. Pour reconfigurer volontairement le navigateur, efface les données du site de préproduction ou ouvre son adresse avec `?configuration`.
+
+L’ancienne clé générique `revisFacileAdresse` peut préremplir le champ lors d’une première reprise, mais elle ne déclenche jamais une connexion automatique. Seule la clé propre à la préproduction est réutilisée automatiquement, après vérification du serveur TEST.
 
 L’archive est reconstruite avec `python preproduction/preparer.py` lorsque l’interface évolue.

@@ -16,8 +16,7 @@ interface = interface.replace(
 )
 interface = interface.replace(
     "<h1>Révis'Facile 📚</h1>",
-    "<h1>Révis'Facile · Préproduction</h1>"
-    + '\n  <p><a href="./?configuration">Changer le serveur TEST</a></p>',
+    "<h1>Révis'Facile · Préproduction</h1>",
 )
 fichiers = {
     "index.html": (dossier / "configuration.html").read_bytes(),

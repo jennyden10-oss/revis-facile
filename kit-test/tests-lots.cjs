@@ -391,7 +391,12 @@ async function testerInterface(kit = false) {
       dernierLot = data.lotId || dernierLot;
       historiques.push(data);
       if (data.action === "ajouterPhoto") envoyees.push(data.indexPhoto);
-      const resultat = appeler(data.action, data);
+      // L'analyse est prise en charge par le serveur TEST version 9. Le kit
+      // historique simulé ici ne l'embarque pas, elle est donc simulée pour
+      // vérifier le nouvel enchaînement de l'interface sans modifier ses données.
+      const resultat = data.action === "analyserCours"
+        ? { succes: true, analyse: { dejaExistante: true } }
+        : appeler(data.action, data);
       if (data.action === "ajouterPhoto" && coupeEnvoi ||
           data.action === "genererQuiz" && coupeGeneration ||
           data.action === "validerTitre" && coupeValidation ||

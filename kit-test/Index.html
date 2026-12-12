@@ -631,6 +631,9 @@ const MESSAGES_LOT = {
   PHOTO_TROP_GRANDE: "Une photo est encore trop volumineuse après réduction.",
   PHOTOS_DIFFERENTES: "Les photos ne correspondent pas à ce cours. Sélectionne les mêmes fichiers dans le même ordre.",
   GENERATION_EN_COURS: "La génération est peut-être encore en cours. Attends quelques minutes avant de réessayer.",
+  ANALYSE_EN_COURS: "L’analyse est peut-être encore en cours. Attends quelques minutes avant de réessayer.",
+  ANALYSE_INDISPONIBLE: "Gemini n’a pas pu analyser le cours. Réessaie dans un instant.",
+  ANALYSE_INVALIDE: "L’analyse du cours est inutilisable. Réessaie la génération.",
   GEMINI_NON_CONFIGURE: "La génération n’est pas encore configurée.",
   GEMINI_INDISPONIBLE: "Gemini n’a pas pu créer le questionnaire. Réessaie dans un instant.",
   DRIVE_NON_CONFIGURE: "Les dossiers de l’application ne sont pas configurés.",
@@ -664,10 +667,10 @@ async function appelerAvecDelai(action, parametres) {
   const interruption = new Promise((_, rejeter) => {
     horsLigne = () => rejeter(new Error(messageHorsLigne));
     window.addEventListener("offline", horsLigne);
-    const generation = action === "genererQuiz";
+    const generation = action === "genererQuiz" || action === "analyserCours";
     minuterie = setTimeout(() => {
       rejeter(new Error(generation
-        ? "La réponse tarde. Le questionnaire est peut-être encore en cours. Appuie sur Réessayer pour vérifier."
+        ? "La réponse tarde. L’analyse ou le questionnaire est peut-être encore en cours. Appuie sur Réessayer pour vérifier."
         : "Le serveur met trop de temps à répondre." + consigne));
     }, generation ? 120000 : 30000);
   });
@@ -740,6 +743,8 @@ async function genererDepuisPhotos() {
       if (!await appelerLot("ajouterPhoto", { lotId, indexPhoto, contenuBase64 })) return;
     }
 
+    progressionLot.textContent = "Analyse du cours…";
+    if (!await appelerLot("analyserCours", { lotId })) return;
     progressionLot.textContent = "Création du questionnaire…";
     const resultat = await appelerLot("genererQuiz", { lotId });
     if (!resultat) return;
