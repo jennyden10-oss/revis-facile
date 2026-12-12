@@ -28,6 +28,7 @@ function environnement() {
     const contenu = {
       id, nom, parent, fichiers: [],
       getId: () => id,
+      getName: () => contenu.nom,
       isTrashed: () => enCorbeille,
       setTrashed: valeur => {
         if (valeur ? pannes.archiveCorbeille : pannes.restaurerArchive) throw new Error("Corbeille archives indisponible");
@@ -48,6 +49,7 @@ function environnement() {
       createFile: (source, texte, mime) => {
         let blob = typeof source === "string" ? creerBlob(Buffer.from(texte), mime, source) : source;
         let nomFichier = typeof source === "string" ? source : source.nom;
+        let parentFichier = contenu;
         const fichierId = crypto.randomUUID();
         let fichierEnCorbeille = false;
         const fichier = {
@@ -67,6 +69,13 @@ function environnement() {
           setName: nouveau => {
             if (pannes.publication) throw new Error("Publication interrompue");
             nomFichier = nouveau;
+          },
+          moveTo: destination => {
+            if (pannes.deplacement) throw new Error("Drive indisponible");
+            if (parentFichier === destination) return;
+            parentFichier.fichiers = parentFichier.fichiers.filter(f => f !== fichier);
+            destination.fichiers.push(fichier);
+            parentFichier = destination;
           }
         };
         fichiersDrive.set(fichierId, fichier);
@@ -97,6 +106,12 @@ function environnement() {
       type: "qcm", question: "Quelle fraction est équivalente à 6/8 ?",
       choix: ["3/4", "1/2"], correctes: [0], explication: "On divise par 2."
     }]
+  };
+  const analyseGemini = {
+    schema: 1, type: "analyse-cours", titre: "Fractions", matiere: "Mathématiques",
+    richesse: { estimationQuestions: 8, justification: "Plusieurs règles et applications." },
+    notions: [{ id: "fractions-equivalentes", titre: "Fractions équivalentes", importance: "principale", elements: ["6/8 équivaut à 3/4"], competences: ["simplifier une fraction"], relations: [] }],
+    incertitudes: []
   };
   let pendantGemini = () => {};
   const contexte = vm.createContext({
@@ -136,6 +151,7 @@ function environnement() {
         assert(!verrouille, "Les autres sessions restent utilisables pendant Gemini");
         const requete = JSON.parse(options.payload);
         const correction = requete.generationConfig.maxOutputTokens === 256;
+        const analyse = requete.contents[0].parts[0].text.includes("Analyse toutes les photos du même cours");
         if (!correction) {
           requetes.push(requete);
           pendantGemini();
@@ -144,7 +160,7 @@ function environnement() {
         return {
           getResponseCode: () => 200,
           getContentText: () => JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(correction ? { correcte: true } : quizGemini) }] } }]
+            candidates: [{ content: { parts: [{ text: JSON.stringify(correction ? { correcte: true } : analyse ? analyseGemini : quizGemini) }] } }]
           })
         };
       }
@@ -184,7 +200,7 @@ quiz.createFile("Quiz_" + ancienId + ".json", JSON.stringify({
   id: ancienId, titre: "Ancien questionnaire", questions: [{}]
 }), "application/json");
 
-for (const action of ["preparerLot", "ajouterPhoto", "genererQuiz", "validerTitre", "renommerQuiz", "supprimerQuiz"]) {
+for (const action of ["preparerLot", "ajouterPhoto", "analyserCours", "genererQuiz", "validerTitre", "renommerQuiz", "supprimerQuiz"]) {
   assert.equal(appeler(action, { lotId }).erreur, "SESSION_INVALIDE");
 }
 assert.equal(preparer(lotId, 9).erreur, "NOMBRE_PHOTOS");
@@ -205,6 +221,12 @@ assert.equal(chargerPhoto(lotId, 0, autreCours).erreur, "PHOTOS_DIFFERENTES");
 assert(chargerPhoto(autreLot, 0, autreCours, autreJeton).succes);
 assert(chargerPhoto(lotId, 1, premierCours[1]).succes);
 assert.deepEqual(preparer().recues, [0, 1]);
+const analyseInitiale = appeler("analyserCours", { jeton, lotId });
+assert(analyseInitiale.succes);
+assert.equal(analyseInitiale.analyse.analyse.notions[0].id, "fractions-equivalentes");
+const requetesApresAnalyse = requetes.length;
+assert(appeler("analyserCours", { jeton, lotId }).succes);
+assert.equal(requetes.length, requetesApresAnalyse, "Une analyse existante est réutilisée sans appel Gemini");
 pannes.gemini = true;
 assert.equal(generer().erreur, "GEMINI_INDISPONIBLE");
 pannes.gemini = false;
@@ -232,25 +254,34 @@ const resultat = valider("Fractions — révision");
 assert.deepEqual(resultat.quiz, { id: lotId, titre: "Fractions — révision", aValider: false });
 assert.deepEqual(valider("Autre titre lors d’un retour perdu").quiz, resultat.quiz);
 assert.deepEqual(generer().quiz, resultat.quiz);
-assert.equal(requetes.length, 2, "Les reprises d’archivage ne rappellent pas Gemini");
+assert.equal(requetes.length, 3, "Les reprises d’archivage ne rappellent pas Gemini");
 const fichier = quiz.fichiers.find(f => f.getName() === "Quiz_" + lotId + ".json");
 assert.equal(quiz.fichiers.length, 2);
 const dossiersArchives = [...dossiers.values()].filter(d => d.parent === archives);
 assert.equal(dossiersArchives.length, 1);
-const [archive] = dossiersArchives;
-assert.equal(archive.nom, "Fractions — révision");
-assert.equal(archive.fichiers.length, 2);
+const [racineCours] = dossiersArchives;
+assert.equal(racineCours.nom, "Cours Révis'Facile");
+const [sources] = [...dossiers.values()].filter(d => d.parent === racineCours);
+const fichierCours = sources.fichiers.find(f => f.getName().startsWith("Cours_"));
+assert(fichierCours, "Le manifeste est rangé avec les photos");
+const cours = JSON.parse(fichierCours.getBlob().getDataAsString());
+assert.equal(cours.type, "cours");
+assert.equal(cours.schema, 1);
+assert.deepEqual(cours.quizIds, [lotId]);
+assert.equal(cours.analyseNotions.schema, 1);
+assert.equal(sources.nom, "Cours_" + cours.id);
+assert.equal(sources.fichiers.length, 4);
 assert.equal([...dossiers.values()].filter(d => d.parent === entree).length, 1);
 assert.equal(lister().length, 2);
 const original = appeler("chargerQuiz", { jeton, id: lotId }).quiz;
 pannes.contenu = true;
 assert.equal(renommer(lotId, original.titre, "Fractions faciles").erreur, "RENOMMAGE_INTERROMPU");
-assert.equal(archive.nom, original.titre);
+assert.equal(sources.nom, "Cours_" + cours.id);
 pannes.contenu = false;
-assert(renommer(lotId, original.titre, "Fractions faciles").quiz.archiveRenommee);
+assert.equal(renommer(lotId, original.titre, "Fractions faciles").quiz.archiveRenommee, false);
 assert(renommer(lotId, original.titre, "Fractions faciles").succes, "Une réponse perdue est rejouable");
 assert.equal(renommer(lotId, original.titre, "Titre périmé").erreur, "TITRE_MODIFIE");
-assert.equal(archive.nom, "Fractions faciles");
+assert.equal(sources.nom, "Cours_" + cours.id);
 assert.equal(quiz.fichiers.find(f => f.getName() === "Quiz_" + lotId + ".json"), fichier);
 assert.deepEqual(appeler("chargerQuiz", { jeton, id: lotId }).quiz, { ...original, titre: "Fractions faciles" });
 assert.equal(renommer(ancienId, "Ancien questionnaire", "Ancien — nouveau titre").quiz.archiveRenommee, false);
@@ -263,45 +294,26 @@ props.set(cleAutre, JSON.stringify({ ...lotInterrompu, enCoursJusqua: Date.now()
 simulerPendantGemini(() => {});
 assert(generer(autreLot, autreJeton).succes);
 assert(valider("Fractions", autreLot, autreJeton).succes);
-const archiveAncienne = dossiers.get(lotInterrompu.dossierId);
 const fichierAncien = quiz.fichiers.find(f => f.getName() === "Quiz_" + autreLot + ".json");
-const ancienFormat = JSON.parse(fichierAncien.getBlob().getDataAsString());
-delete ancienFormat.dossierArchiveId;
-fichierAncien.setContent(JSON.stringify(ancienFormat));
-assert(renommer(autreLot, "Fractions", "Autre cours archivé").quiz.archiveRenommee);
-assert.equal(archiveAncienne.nom, "Autre cours archivé");
-assert.equal(archive.nom, "Fractions faciles");
+assert.equal(renommer(autreLot, "Fractions", "Autre cours archivé").quiz.archiveRenommee, false);
 assert.deepEqual(requetes.at(-1).contents[0].parts.slice(1).map(part => part.inline_data.data), [autreCours]);
 const supprimer = (id, titre) => appeler("supprimerQuiz", { jeton, id, titre });
 const titreFinal = "Fractions faciles";
 assert.equal(supprimer(lotId, "Ancien titre").erreur, "TITRE_MODIFIE");
-pannes.archiveCorbeille = true;
-assert.equal(supprimer(lotId, titreFinal).erreur, "SUPPRESSION_INTERROMPUE");
-pannes.archiveCorbeille = false;
-assert(!fichier.isTrashed() && !archive.isTrashed());
 pannes.fichierCorbeille = true;
 assert.equal(supprimer(lotId, titreFinal).erreur, "SUPPRESSION_INTERROMPUE");
-assert(!fichier.isTrashed() && !archive.isTrashed(), "L’archive est restaurée si le JSON n’a pas été déplacé");
-pannes.restaurerArchive = true;
-assert.equal(supprimer(lotId, titreFinal).erreur, "SUPPRESSION_A_REPRENDRE");
-assert(props.has("SUPPRESSION_" + lotId) && archive.isTrashed() && !fichier.isTrashed());
-assert.equal(renommer(lotId, titreFinal, "Autre").erreur, "SUPPRESSION_A_REPRENDRE");
-pannes.fichierCorbeille = pannes.restaurerArchive = false;
-pannes.apresFichierCorbeille = true;
-assert.equal(supprimer(lotId, titreFinal).archiveSupprimee, true);
-pannes.apresFichierCorbeille = false;
-assert(!props.has("SUPPRESSION_" + lotId));
-assert(fichier.isTrashed() && archive.isTrashed() && archive.fichiers.length === 2);
+assert(!fichier.isTrashed() && !sources.isTrashed(), "Les photos du cours restent disponibles après un échec");
+pannes.fichierCorbeille = false;
+assert.equal(supprimer(lotId, titreFinal).archiveSupprimee, false);
+assert(fichier.isTrashed() && !sources.isTrashed() && sources.fichiers.length === 4);
 assert(!lister().some(quiz => quiz.id === lotId));
 assert.equal(appeler("chargerQuiz", { jeton, id: lotId }).succes, false);
 assert(supprimer(lotId, titreFinal).dejaSupprime);
 fichier.setTrashed(false);
-archive.setTrashed(false);
 assert.equal(appeler("chargerQuiz", { jeton, id: lotId }).quiz.questions[0].correctes[0], 0);
-assert.equal(archive.fichiers.length, 2);
+assert.equal(sources.fichiers.length, 4);
 
 assert.equal(supprimer(ancienId, "Ancien — nouveau titre").archiveSupprimee, false);
-assert(!archiveAncienne.isTrashed(), "Aucune archive n’est recherchée par titre");
 const idAncienNom = "export-historique";
 const nomAncien = "Ancien-export.JSON";
 const ancienContenu = {
@@ -552,7 +564,7 @@ async function testerInterface(kit = false) {
   assert.equal(page.lire("nouveauTitre").value, "Révision des fractions");
   page.lire("nouveauTitre").value = "Fractions, révision finale";
   await soumettre("formRenommer");
-  assert.match(page.lire("messageRenommage").textContent, /dossier d’archives renommés/);
+  assert.match(page.lire("messageRenommage").textContent, /Questionnaire renommé/);
   assert(lister().some(quiz => quiz.id === lotOriginal && quiz.titre === "Fractions, révision finale"));
   const ligneRenommee = page.lire("listeQuiz").children.find(element => element.dataset.quizId === lotOriginal);
   ligneRenommee.children[2].onclick();

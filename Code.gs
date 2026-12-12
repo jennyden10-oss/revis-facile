@@ -1,6 +1,6 @@
 const MODELE = "gemini-3.5-flash-lite";
 
-function genererQuestionnaire_(photos) {
+function genererQuestionnaire_(photos, analyse = null) {
   const cle = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
   if (!cle) throw erreurLot_("GEMINI_NON_CONFIGURE");
 
@@ -19,6 +19,12 @@ Tu es un professeur de collège français.
 
 Lis attentivement toutes les photos, dans l’ordre transmis.
 Elles appartiennent au même cours. Utilise le contenu de l’ensemble des pages.
+
+${analyse ? `ANALYSE PÉDAGOGIQUE DÉJÀ ÉTABLIE :
+${JSON.stringify(analyse)}
+
+Utilise cette analyse comme plan de couverture. Vérifie toujours les photos
+en cas de doute et n'ajoute aucune connaissance absente des sources.` : ""}
 
 Crée un questionnaire de révision interactif
 pour un élève de 5e.
@@ -187,6 +193,52 @@ const requete = {
   return quiz;
 }
 
+const SCHEMA_ANALYSE_COURS = 1;
+
+function analyserCoursAvecGemini_(photos) {
+  const cle = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
+  if (!cle) throw erreurLot_("GEMINI_NON_CONFIGURE");
+  const partiesImages = photos.map(photo => {
+    const blob = photo.getBlob();
+    return { inline_data: { mime_type: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) } };
+  });
+  const consigne = `Tu es un professeur de collège français. Analyse toutes les photos du même cours, dans leur ordre.
+N'utilise que les informations visibles. N'invente aucune connaissance.
+Identifie seulement les catégories réellement présentes : titre et matière, notions principales ou secondaires, définitions et vocabulaire, faits dates noms données, règles méthodes procédures, relations entre notions et compétences mobilisables.
+Signale dans incertitudes les pages ou passages illisibles, les informations incertaines et les difficultés d'exploitation.
+Estime le nombre de questions pertinentes selon la richesse et la diversité du contenu, pas seulement le nombre de pages.
+Retourne uniquement ce JSON :
+{"schema":1,"type":"analyse-cours","titre":null,"matiere":null,"richesse":{"estimationQuestions":0,"justification":""},"notions":[{"id":"notion-stable","titre":"","importance":"principale","elements":[],"competences":[],"relations":[]}],"incertitudes":[]}
+Les id de notions sont stables, uniques, minuscules, avec lettres chiffres et tirets. Les tableaux peuvent être vides si le cours ne contient pas cette information.`;
+  const requete = { contents: [{ parts: [{ text: consigne }, ...partiesImages] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192, temperature: 0.1 } };
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + MODELE + ":generateContent";
+  let reponse;
+  for (let essai = 1; essai <= 3; essai++) {
+    reponse = UrlFetchApp.fetch(url, { method: "post", contentType: "application/json", headers: { "x-goog-api-key": cle }, payload: JSON.stringify(requete), muteHttpExceptions: true });
+    if (reponse.getResponseCode() === 200 || ![429, 500, 502, 503, 504].includes(reponse.getResponseCode())) break;
+    if (essai < 3) Utilities.sleep(5000 * essai);
+  }
+  const statut = reponse.getResponseCode();
+  const resultat = JSON.parse(reponse.getContentText());
+  if (statut !== 200) throw new Error("Gemini HTTP " + statut + " : " + (resultat.error?.message || "Erreur inconnue"));
+  const texte = (resultat.candidates || []).flatMap(c => c.content?.parts || []).map(p => p.text || "").join("");
+  if (!texte) throw new Error("Gemini n'a pas produit d'analyse.");
+  const analyse = JSON.parse(texte);
+  verifierAnalyseCours_(analyse);
+  return analyse;
+}
+
+function verifierAnalyseCours_(analyse) {
+  if (!analyse || analyse.schema !== SCHEMA_ANALYSE_COURS || analyse.type !== "analyse-cours" || !analyse.richesse || !Number.isInteger(analyse.richesse.estimationQuestions) || analyse.richesse.estimationQuestions < 0 || typeof analyse.richesse.justification !== "string" || !Array.isArray(analyse.notions) || !Array.isArray(analyse.incertitudes)) throw new Error("Analyse de cours invalide.");
+  ["titre", "matiere"].forEach(cle => { if (analyse[cle] !== null && typeof analyse[cle] !== "string") throw new Error("Analyse de cours invalide."); });
+  const ids = new Set();
+  analyse.notions.forEach(notion => {
+    if (!notion || typeof notion.titre !== "string" || !notion.titre.trim() || !/^[a-z][a-z0-9-]{0,39}$/.test(notion.id || "") || ids.has(notion.id) || !["principale", "secondaire"].includes(notion.importance) || !["elements", "competences", "relations"].every(cle => Array.isArray(notion[cle]) && notion[cle].every(valeur => typeof valeur === "string"))) throw new Error("Analyse de cours invalide.");
+    ids.add(notion.id);
+  });
+  if (!analyse.incertitudes.every(valeur => typeof valeur === "string")) throw new Error("Analyse de cours invalide.");
+}
+
 function verifierQuiz_(quiz) {
   if (!quiz || typeof quiz.titre !== "string" || !quiz.titre.trim() ||
       !Array.isArray(quiz.questions) ||
@@ -306,7 +358,7 @@ function doPost(e) {
     }
 
     const actionsProtegees = [
-      "chargerQuiz", "verifierReponse", "listerQuiz", "preparerLot", "genererQuiz", "ajouterPhoto", "validerTitre", "renommerQuiz", "supprimerQuiz"
+      "chargerQuiz", "verifierReponse", "listerQuiz", "preparerLot", "analyserCours", "genererQuiz", "ajouterPhoto", "validerTitre", "renommerQuiz", "supprimerQuiz"
     ];
     if (!actionsProtegees.includes(donnees.action)) {
       return reponseJson_(reponse);
@@ -334,6 +386,9 @@ if (donnees.action === "listerQuiz") {
     if (donnees.action === "ajouterPhoto") {
       enregistrerPhoto_(donnees);
       return reponseJson_({ succes: true });
+    }
+    if (donnees.action === "analyserCours") {
+      return reponseJson_({ succes: true, analyse: analyserLot_(donnees) });
     }
     if (donnees.action === "genererQuiz") {
       return reponseJson_({ succes: true, quiz: genererLot_(donnees) });
@@ -510,6 +565,7 @@ function listerQuiz_() {
   }
 
   const dossier = DriveApp.getFolderById(idDossier);
+  migrerManifestesCours_(dossier);
   const fichiers = dossier.getFiles();
   const questionnaires = [];
 
@@ -685,6 +741,7 @@ function changerCodeFamilial() {
 const MAX_PHOTOS_LOT = 8;
 const MAX_OCTETS_PHOTO = 1536 * 1024;
 const DUREE_VERROU_LOT_MS = 10 * 60 * 1000;
+const DUREE_VERROU_ANALYSE_MS = 10 * 60 * 1000;
 
 function erreurLot_(code) {
   return Object.assign(new Error(code), { codeLot: code });
@@ -735,12 +792,17 @@ function preparerLot_(donnees) {
     let dossier;
     if (lot) {
       dossier = DriveApp.getFolderById(lot.dossierId);
+      if (!idCoursValide_(lot.coursId)) {
+        lot.coursId = Utilities.getUuid();
+        props.setProperty(cle, JSON.stringify(lot));
+      }
     } else {
       const nom = "Lot_" + donnees.lotId;
       const dossiers = entree.getFoldersByName(nom);
       dossier = dossiers.hasNext() ? dossiers.next() : entree.createFolder(nom);
       props.setProperty(cle, JSON.stringify({
-        proprietaire, dossierId: dossier.getId(), nombre: donnees.nombre
+        proprietaire, dossierId: dossier.getId(), nombre: donnees.nombre,
+        coursId: Utilities.getUuid()
       }));
     }
     const recues = [];
@@ -820,7 +882,8 @@ function genererLot_(donnees) {
   try {
     let quiz;
     try {
-      quiz = genererQuestionnaire_(travail.photos);
+      const analyse = analyserLot_(donnees).analyse;
+      quiz = genererQuestionnaire_(travail.photos, analyse);
     } catch (erreur) {
       if (erreur.codeLot) throw erreur;
       console.error(erreur);
@@ -844,6 +907,48 @@ function lireQuizFichier_(fichier) {
   return JSON.parse(fichier.getBlob().getDataAsString("UTF-8"));
 }
 
+function nomFichierAnalyse_(idCours) { return "Analyse_" + idCours + ".json"; }
+function lireAnalyseCoursDans_(dossier, idCours) {
+  const fichier = fichierActif_(dossier, nomFichierAnalyse_(idCours));
+  if (!fichier) return null;
+  const analyse = JSON.parse(fichier.getBlob().getDataAsString("UTF-8"));
+  verifierAnalyseCours_(analyse);
+  if (analyse.coursId && analyse.coursId !== idCours) throw erreurLot_("ANALYSE_INVALIDE");
+  return { fichier, analyse };
+}
+function analyserLot_(donnees) {
+  const props = PropertiesService.getScriptProperties();
+  const travail = avecVerrouSessions_(() => {
+    const { cle, lot } = lireLot_(props, donnees);
+    if (!lot || !idCoursValide_(lot.coursId)) throw erreurLot_("LOT_INVALIDE");
+    const dossier = DriveApp.getFolderById(lot.dossierId);
+    const existante = lireAnalyseCoursDans_(dossier, lot.coursId);
+    if (existante) return { resultat: existante.analyse };
+    if (lot.analyseEnCoursJusqua > Date.now()) throw erreurLot_("ANALYSE_EN_COURS");
+    const photos = Array.from({ length: lot.nombre }, (_, index) => photoLot_(dossier, index));
+    if (photos.some(photo => !photo)) throw erreurLot_("LOT_INCOMPLET");
+    lot.analyseEnCoursJusqua = Date.now() + DUREE_VERROU_ANALYSE_MS;
+    props.setProperty(cle, JSON.stringify(lot));
+    return { cle, lot, dossier, photos };
+  });
+  if (travail.resultat) return { coursId: travail.resultat.coursId, analyse: travail.resultat, dejaExistante: true };
+  try {
+    let analyse;
+    try { analyse = analyserCoursAvecGemini_(travail.photos); }
+    catch (erreur) { if (erreur.codeLot) throw erreur; console.error(erreur); throw erreurLot_("ANALYSE_INDISPONIBLE"); }
+    analyse.coursId = travail.lot.coursId;
+    analyse.genereeLe = new Date().toISOString();
+    return avecVerrouSessions_(() => {
+      const existante = lireAnalyseCoursDans_(travail.dossier, travail.lot.coursId);
+      if (existante) return { coursId: travail.lot.coursId, analyse: existante.analyse, dejaExistante: true };
+      travail.dossier.createFile(nomFichierAnalyse_(travail.lot.coursId), JSON.stringify(analyse), "application/json");
+      return { coursId: travail.lot.coursId, analyse, dejaExistante: false };
+    });
+  } finally {
+    avecVerrouSessions_(() => { const lot = JSON.parse(props.getProperty(travail.cle)); if (lot) { delete lot.analyseEnCoursJusqua; props.setProperty(travail.cle, JSON.stringify(lot)); } });
+  }
+}
+
 function resumeTitre_(quiz, aValider = false) {
   return { id: quiz.id, titre: quiz.titre, aValider };
 }
@@ -860,6 +965,41 @@ function nomArchiveQuiz_(titre) {
   return titre.replace(/[\\/:*?"<>|]/g, "-");
 }
 
+const NOM_DOSSIER_COURS_PARTAGES = "Cours Révis'Facile";
+const SCHEMA_COURS = 1;
+function idCoursValide_(id) { return typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id); }
+function nomFichierCours_(id) { return "Cours_" + id + ".json"; }
+function dossierCoursPartages_(archives) { const existants = archives.getFoldersByName(NOM_DOSSIER_COURS_PARTAGES); return existants.hasNext() ? existants.next() : archives.createFolder(NOM_DOSSIER_COURS_PARTAGES); }
+function lireCoursFichier_(fichier) {
+  const cours = JSON.parse(fichier.getBlob().getDataAsString("UTF-8"));
+  if (!cours || cours.type !== "cours" || !idCoursValide_(cours.id) || typeof cours.titre !== "string" || !cours.titre.trim() || typeof cours.dossierPhotosId !== "string" || !cours.dossierPhotosId) throw erreurLot_("ARCHIVAGE_INTERROMPU");
+  return cours;
+}
+function memeCours_(premier, second) { return premier.id === second.id && premier.dossierPhotosId === second.dossierPhotosId; }
+function lireManifesteCoursDans_(dossier, idCours) { const fichier = fichierActif_(dossier, nomFichierCours_(idCours)); return fichier ? { fichier, cours: lireCoursFichier_(fichier) } : null; }
+function deplacerManifesteCours_(fichier, cours, photos) {
+  const present = lireManifesteCoursDans_(photos, cours.id);
+  if (present) { if (!memeCours_(present.cours, cours)) throw erreurLot_("ARCHIVAGE_INTERROMPU"); if (present.fichier.getId() !== fichier.getId()) fichier.setTrashed(true); return present; }
+  fichier.moveTo(photos); return { fichier, cours };
+}
+function migrerManifestesCours_(dossierQuiz) {
+  const fichiers = dossierQuiz.getFiles();
+  while (fichiers.hasNext()) { const fichier = fichiers.next(); if (fichier.isTrashed() || !fichier.getName().startsWith("Cours_")) continue; try { const cours = lireCoursFichier_(fichier); deplacerManifesteCours_(fichier, cours, DriveApp.getFolderById(cours.dossierPhotosId)); } catch (erreur) { if (!erreur.codeLot) throw erreur; } }
+}
+function parentEst_(dossier, parent) { const parents = dossier.getParents(); while (parents.hasNext()) if (parents.next().getId() === parent.getId()) return true; return false; }
+function assurerCoursLot_(props, cleLot, lot, dossierQuiz, titre, quizId) {
+  if (!idCoursValide_(lot.coursId)) { lot.coursId = Utilities.getUuid(); props.setProperty(cleLot, JSON.stringify(lot)); }
+  const photos = DriveApp.getFolderById(lot.dossierId); const analyseExistante = lireAnalyseCoursDans_(photos, lot.coursId);
+  const manifestePhotos = lireManifesteCoursDans_(photos, lot.coursId); const manifesteHistorique = lireManifesteCoursDans_(dossierQuiz, lot.coursId); let cours;
+  if (manifestePhotos && manifesteHistorique) { if (!memeCours_(manifestePhotos.cours, manifesteHistorique.cours)) throw erreurLot_("ARCHIVAGE_INTERROMPU"); manifesteHistorique.fichier.setTrashed(true); cours = manifestePhotos.cours; }
+  else if (manifestePhotos) cours = manifestePhotos.cours;
+  else if (manifesteHistorique) cours = deplacerManifesteCours_(manifesteHistorique.fichier, manifesteHistorique.cours, photos).cours;
+  else { cours = { schema: SCHEMA_COURS, type: "cours", id: lot.coursId, titre, dossierPhotosId: lot.dossierId, quizIds: [quizId], analyseNotions: analyseExistante ? { schema: analyseExistante.analyse.schema, fichierId: analyseExistante.fichier.getId(), genereeLe: analyseExistante.analyse.genereeLe || null } : null, banqueQuestions: null, suiviAcquis: null, creeLe: new Date().toISOString() }; photos.createFile(nomFichierCours_(cours.id), JSON.stringify(cours), "application/json"); }
+  if (cours.dossierPhotosId !== lot.dossierId) throw erreurLot_("ARCHIVAGE_INTERROMPU");
+  const racineCours = dossierCoursPartages_(dossierLotConfigure_(props, "DOSSIER_TRAITES")); const nomPhotos = "Cours_" + cours.id;
+  if (photos.getName() !== nomPhotos) photos.setName(nomPhotos); if (!parentEst_(photos, racineCours)) photos.moveTo(racineCours); return cours;
+}
+
 function validerTitreLot_(donnees) {
   const titre = titreQuizValide_(donnees.titre);
   return avecVerrouSessions_(props => {
@@ -874,17 +1014,11 @@ function validerTitreLot_(donnees) {
     if (!brouillon) throw erreurLot_("BROUILLON_INTROUVABLE");
 
     const quiz = lireQuizFichier_(brouillon);
-    const dossier = DriveApp.getFolderById(lot.dossierId);
-    const archives = dossierLotConfigure_(props, "DOSSIER_TRAITES");
     quiz.titre = titre;
-    quiz.dossierArchiveId = lot.dossierId;
     try {
+      const cours = assurerCoursLot_(props, cle, lot, dossierQuiz, titre, donnees.lotId);
+      quiz.coursId = cours.id;
       brouillon.setContent(JSON.stringify(quiz));
-      dossier.setName(nomArchiveQuiz_(titre));
-      const parents = dossier.getParents();
-      if (!parents.hasNext() || parents.next().getId() !== archives.getId()) {
-        dossier.moveTo(archives);
-      }
       brouillon.setName(nom + ".json");
     } catch (erreur) {
       console.error(erreur);
@@ -938,6 +1072,7 @@ function renommerQuiz_(donnees) {
 }
 
 function archiveLieeQuiz_(props, quiz) {
+  if (quiz.coursId) return null;
   // Les questionnaires de l'étape 3 peuvent encore référencer leur dossier via le lot.
   const lot = JSON.parse(props.getProperty("LOT_" + quiz.id) || "null");
   const archiveId = quiz.dossierArchiveId || lot?.dossierId;
