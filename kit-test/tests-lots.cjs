@@ -405,7 +405,9 @@ const essaisInvalides = [
   a => { a.pages[1].blocs[0].inventaire[0].id = "regle-1"; return a; },
   a => { a.pages[1].blocs[0].inventaire[0].notionId = "inconnue"; return a; },
   a => { a.pages[1].blocs[0].inventaire[0].questionCible = "Quelle règle ? Et pourquoi ?"; return a; },
-  a => { a.pages[1].blocs[1].id = "b1"; return a; },
+  a => { a.pages[1].blocs[1].statut = "inconnu"; return a; },
+  a => { a.pages[1].blocs[1].titre = 42; return a; },
+  a => { delete a.pages[1].blocs[1].inventaire; return a; },
   a => { a.pages[1].statut = "illisible"; return a; },
   a => { a.pages[1].blocs[0].statut = "contextuel"; return a; },
   a => { a.pages[1].blocs[0].statut = "partiel"; return a; }
@@ -513,12 +515,45 @@ pannes.analyse = a => ({
     })
   }]}))
 });
+// Les réponses réelles peuvent employer des variantes de statut, des titres
+// vides, des identifiants de blocs invalides ou dupliqués. Ces métadonnées
+// ne doivent pas empêcher de conserver la totalité des connaissances.
+const donneesDenses = pannes.analyse;
+pannes.analyse = a => {
+  const d = donneesDenses(a);
+  for (const [i, page] of d.pages.entries()) {
+    page.statut = "Exploitée";
+    delete page.bilan;
+    const bloc = page.blocs[0];
+    const inventaire = bloc.inventaire;
+    page.blocs = [
+      { id: "p_" + i, titre: "", statut: "EXPLOITÉE", bilan: null, inventaire: inventaire.slice(0, 3) },
+      { id: "p_" + i, statut: "exploité", inventaire: inventaire.slice(3) }
+    ];
+  }
+  return d;
+};
 const avantDense = requetes.length;
 const dense = appeler("analyserCours", { jeton, lotId: denseId });
 pannes.analyse = null;
 assert(dense.succes);
 assert.equal(dense.analyse.analyse.richesse.nombreConnaissances, 25);
 assert.equal(dense.analyse.analyse.richesse.nombreEntreesInventaire, 25);
+assert.equal(dense.analyse.analyse.richesse.nombreBlocs, 8);
+for (const page of dense.analyse.analyse.pages) {
+  assert.equal(page.statut, "exploitee");
+  assert.deepEqual(page.blocs.map(b => b.id), ["b1", "b2"]);
+  assert(page.blocs.every(b => b.titre && b.bilan && b.statut === "exploite"));
+}
+for (const c of dense.analyse.analyse.notions[0].connaissances) {
+  const numero = Number(c.id.slice(5));
+  const page = Math.min(4, Math.ceil(numero / 6));
+  const rang = numero - (page - 1) * 6;
+  assert.equal(c.sources.length, 1);
+  assert.equal(c.sources[0].page, page);
+  assert.equal(c.sources[0].bloc, rang <= 3 ? "b1" : "b2");
+}
+
 assert.equal(dense.analyse.analyse.notions[0].connaissances.length, 25);
 assert.equal(requetes.length, avantDense + 1);
 assert(appeler("analyserCours", { jeton, lotId: denseId }).succes);

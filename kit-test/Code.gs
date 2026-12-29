@@ -244,7 +244,7 @@ Retourne uniquement un JSON bien formé avec les clés dans cet ordre. Exemple d
 "inventaire":[{"id":"connaissance-stable","notionId":"notion-stable","enonce":"","indice":"","questionCible":"Question ?","reponseCible":"","importance":"essentielle","operations":["memoriser"],"supportVisuel":"non"}]}]}],
 "notions":[{"id":"notion-stable","titre":"","importance":"principale","competences":[],"relations":[]}],
 "richesse":{"estimationQuestions":0,"justification":""},"incertitudes":[]}
-origineMatiere = explicite, deduite ou inconnue (si matiere vaut null). Les pages sont exactement numérotées de 1 à ${photos.length}, dans l'ordre des photos. Les ids de blocs sont uniques dans chaque page. Les ids de notions et de connaissances sont sémantiques. Les répétitions exactes seules seront regroupées.`;
+origineMatiere = explicite, deduite ou inconnue (si matiere vaut null). Les pages sont exactement numérotées de 1 à ${photos.length}, dans l'ordre des photos. Les ids de blocs sont uniques dans chaque page. Remplis les titres et bilans des blocs, même brièvement. Pour un bloc, emploie exactement exploite, partiel, contextuel ou illisible (et non le statut de page exploitee). Les ids de notions et de connaissances sont sémantiques. Les répétitions exactes seules seront regroupées.`;
   const requete = {
     contents: [{ parts: [{ text: consigne }, ...partiesImages] }],
     generationConfig: { responseMimeType: "application/json", maxOutputTokens: 16384, temperature: 0.1 }
@@ -265,6 +265,7 @@ origineMatiere = explicite, deduite ou inconnue (si matiere vaut null). Les page
   if (!texte) throw new Error("Gemini n'a pas produit d'analyse.");
   const analyse = JSON.parse(texte);
   if (analyse.schema !== SCHEMA_ANALYSE_COURS) throw new Error("Version d'analyse inattendue.");
+  normaliserMetadonneesInventaire_(analyse);
   const construit = construireConnaissancesDepuisInventaire_(analyse);
   analyse.notions = construit.notions;
   const { notions, ...compteurs } = construit;
@@ -274,10 +275,48 @@ origineMatiere = explicite, deduite ou inconnue (si matiere vaut null). Les page
   return analyse;
 }
 
+// Les identifiants de blocs servent uniquement aux liens internes. On les
+// attribue côté serveur, sans demander à Gemini une deuxième analyse.
+// Seules les métadonnées de présentation sont ajustées : jamais une preuve,
+// un énoncé, un statut d'illisibilité ou le contenu d'un inventaire.
+function normaliserMetadonneesInventaire_(analyse) {
+  const absent = v => v == null || (typeof v === "string" && !v.trim());
+  const canonique = v => typeof v === "string"
+    ? v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase()
+    : v;
+  const statutsBloc = { exploite: "exploite", exploitee: "exploite", partiel: "partiel",
+    partielle: "partiel", contextuel: "contextuel", contextuelle: "contextuel", illisible: "illisible" };
+  const statutsPage = { exploite: "exploitee", exploitee: "exploitee", partiel: "partielle",
+    partielle: "partielle", sans_connaissance: "sans_connaissance", illisible: "illisible" };
+  if (!Array.isArray(analyse.pages)) return;
+  for (const [i, page] of analyse.pages.entries()) {
+    if (!page || typeof page !== "object" || !Array.isArray(page.blocs)) continue;
+    const sp = canonique(page.statut);
+    if (typeof sp === "string" && Object.prototype.hasOwnProperty.call(statutsPage, sp)) page.statut = statutsPage[sp];
+    for (const [j, bloc] of page.blocs.entries()) {
+      if (!bloc || typeof bloc !== "object" || Array.isArray(bloc)) continue;
+      bloc.id = "b" + (j + 1);
+      const sb = canonique(bloc.statut);
+      if (typeof sb === "string" && Object.prototype.hasOwnProperty.call(statutsBloc, sb)) bloc.statut = statutsBloc[sb];
+      if (absent(bloc.titre)) bloc.titre = "Bloc " + (j + 1);
+      if (absent(bloc.bilan) && Array.isArray(bloc.inventaire)) {
+        const n = bloc.inventaire.length;
+        if (bloc.statut === "exploite") bloc.bilan = n + " entrée(s) relevée(s).";
+        if (bloc.statut === "partiel") bloc.bilan = n + " entrée(s) relevée(s) ; des passages restent illisibles.";
+        if (bloc.statut === "contextuel") bloc.bilan = "Bloc signalé comme contextuel.";
+        if (bloc.statut === "illisible") bloc.bilan = "Bloc signalé comme illisible.";
+      }
+    }
+    if (absent(page.bilan) && Object.prototype.hasOwnProperty.call(statutsPage, sp)) {
+      page.bilan = "Photo " + (i + 1) + " : " + page.statut + ".";
+    }
+  }
+}
+
 // Un inventaire de page est la source de vérité : aucune seconde sélection par
 // le modèle ne peut écarter une entrée validée lors du regroupement par notions.
 function construireConnaissancesDepuisInventaire_(analyse) {
-  const invalide = () => { throw new Error("Inventaire de cours invalide."); };
+  const invalide = (champ = "structure") => { throw new Error("Inventaire de cours invalide : " + champ + "."); };
   const texte = valeur => typeof valeur === "string" && Boolean(valeur.trim());
   const idValide = id => typeof id === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(id);
   const normaliser = valeur => valeur.normalize("NFC").trim().toLowerCase().replace(/\s+/g, " ").replace(/[.。]$/, "");
@@ -293,18 +332,21 @@ function construireConnaissancesDepuisInventaire_(analyse) {
   }
   let nombreBlocs = 0, nombreEntreesInventaire = 0;
   for (const [index, page] of analyse.pages.entries()) {
-    if (!page || page.numero !== index + 1 || !Array.isArray(page.blocs) || !page.blocs.length) invalide();
+    if (!page || page.numero !== index + 1 || !Array.isArray(page.blocs) || !page.blocs.length) invalide("page " + (index + 1) + " : numéro ou blocs");
     const blocs = new Set();
     let aContenu = false, aIllisible = false;
-    for (const bloc of page.blocs) {
-      if (!bloc || !idValide(bloc.id) || blocs.has(bloc.id) || !texte(bloc.titre) || !texte(bloc.bilan) ||
-          !["exploite", "partiel", "contextuel", "illisible"].includes(bloc.statut) || !Array.isArray(bloc.inventaire)) invalide();
+    for (const [j, bloc] of page.blocs.entries()) {
+      const repere = "page " + (index + 1) + ", bloc " + (j + 1);
+      if (!bloc || !idValide(bloc.id) || blocs.has(bloc.id)) invalide(repere + " : identifiant");
+      if (!texte(bloc.titre) || !texte(bloc.bilan)) invalide(repere + " : titre ou bilan");
+      if (!["exploite", "partiel", "contextuel", "illisible"].includes(bloc.statut)) invalide(repere + " : statut");
+      if (!Array.isArray(bloc.inventaire)) invalide(repere + " : inventaire absent");
       blocs.add(bloc.id); nombreBlocs++;
       const exploitable = ["exploite", "partiel"].includes(bloc.statut);
-      if (exploitable !== (bloc.inventaire.length > 0)) invalide();
+      if (exploitable !== (bloc.inventaire.length > 0)) invalide(repere + " : statut incompatible avec le contenu");
       aContenu = aContenu || exploitable;
       aIllisible = aIllisible || ["partiel", "illisible"].includes(bloc.statut);
-      for (const entree of bloc.inventaire) {
+      for (const [k, entree] of bloc.inventaire.entries()) {
         if (!entree || !idValide(entree.id) || !groupes.has(entree.notionId) ||
             !texte(entree.enonce) || entree.enonce.length > 240 || !texte(entree.indice) ||
             !texte(entree.questionCible) || entree.questionCible.length > 180 || !entree.questionCible.trim().endsWith("?") ||
@@ -312,17 +354,17 @@ function construireConnaissancesDepuisInventaire_(analyse) {
             !texte(entree.reponseCible) || entree.reponseCible.length > 180 ||
             !["essentielle", "complementaire"].includes(entree.importance) ||
             !Array.isArray(entree.operations) || !entree.operations.length || new Set(entree.operations).size !== entree.operations.length ||
-            !entree.operations.every(op => operationsValides.includes(op)) || !visuels.includes(entree.supportVisuel)) invalide();
+            !entree.operations.every(op => operationsValides.includes(op)) || !visuels.includes(entree.supportVisuel)) invalide(repere + ", connaissance " + (k + 1) + " : champs ou référence de notion");
         nombreEntreesInventaire++;
         const cle = normaliser(entree.enonce);
         // Un id ne peut pas représenter deux énoncés différents. Une répétition
         // textuelle exacte reste dans l'inventaire mais partage une connaissance.
-        if (ids.has(entree.id) && ids.get(entree.id) !== cle) invalide();
+        if (ids.has(entree.id) && ids.get(entree.id) !== cle) invalide(repere + ", connaissance " + (k + 1) + " : identifiant réutilisé pour deux énoncés");
         ids.set(entree.id, cle);
         const source = { page: page.numero, bloc: bloc.id, indice: entree.indice };
         const existante = parEnonce.get(cle);
         if (existante) {
-          if (existante.notionId !== entree.notionId) invalide();
+          if (existante.notionId !== entree.notionId) invalide(repere + ", connaissance " + (k + 1) + " : énoncé identique dans deux notions");
           const c = existante.connaissance;
           if (!c.sources.some(s => s.page === source.page && s.bloc === source.bloc && s.indice === source.indice)) c.sources.push(source);
           if (entree.importance === "essentielle") c.importance = "essentielle";
@@ -342,7 +384,7 @@ function construireConnaissancesDepuisInventaire_(analyse) {
       }
     }
     const attendu = aContenu ? (aIllisible ? "partielle" : "exploitee") : (aIllisible ? "illisible" : "sans_connaissance");
-    if (page.statut !== attendu) invalide();
+    if (page.statut !== attendu) invalide("page " + (index + 1) + " : statut incohérent avec les blocs");
   }
   const notions = [...groupes.values()];
   for (const groupe of notions) {
