@@ -13,7 +13,7 @@
 
 ### Affinement suite au premier essai réel
 
-Le schéma 3 conserve un inventaire par bloc de chaque photo. Chaque entrée a une question et une réponse cibles de granularité. Le serveur construit lui-même les connaissances à partir de cet inventaire et ne fusionne que les énoncés textuellement identiques, en conservant toutes les sources. Ce n'est pas encore la génération de la banque de questions. Une seule requête Gemini par analyse, aucune API payante et aucune migration massive. Vérifier à nouveau le cours dense et le cours court avant de poursuivre : la couverture structurelle ne garantit pas la couverture pédagogique.
+Le schéma 3 conserve un inventaire par bloc de chaque photo. Chaque entrée a une question et une réponse cibles de granularité. Le serveur construit lui-même les connaissances à partir de cet inventaire et ne fusionne que les énoncés textuellement identiques, en conservant toutes les sources. Ce n'est pas encore la génération de la banque de questions. Une requête Gemini par photo, avec un résultat de reprise sauvegardé après chaque photo validée. Les identifiants, les numéros physiques des photos et les regroupements sont calculés par le serveur. Les variantes de format non pédagogiques sont normalisées, sans inventer une preuve ou une connaissance. Aucun modèle payant activé, aucune migration massive. Les quotas Gemini et les délais peuvent imposer une reprise. Le schéma reste 3, avec la méthode `photo-par-photo-v1` ; une ancienne analyse v3 sans cette méthode reste consultable et peut être actualisée volontairement. Vérifier à nouveau le cours dense et le cours court avant de poursuivre : la couverture structurelle ne garantit pas la couverture pédagogique.
 
 ## Étape 3 V2 — Banque de questions
 

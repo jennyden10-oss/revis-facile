@@ -110,32 +110,26 @@ function environnement() {
     }]
   };
   const connaissanceGemini = index => ({
-    id: "regle-" + (index + 1), notionId: "fractions-equivalentes",
+    // Simule les caractères imprévus observés dans des réponses réelles.
+    id: "regle-¡" + (index + 1), theme: "Fractions",
     enonce: index ? "Pour des fractions de même dénominateur, on additionne les numérateurs." : "On peut simplifier 6/8 en 3/4.",
     indice: index ? "Addition de fractions" : "6/8 = 3/4",
-    questionCible: index ? "Que faut-il additionner pour deux fractions de même dénominateur ?" : "Quelle fraction est équivalente à 6/8 ?",
+    questionCible: index ? "Que faut-il additionner pour deux fractions de même dénominateur ?" : "Citez une fraction équivalente à 6/8.",
     reponseCible: index ? "Les numérateurs" : "3/4",
     importance: "essentielle", operations: ["memoriser", "appliquer"], supportVisuel: "non"
   });
-  const analyseGemini = nombre => ({
-    schema: 3, type: "analyse-cours", titre: "Fractions", matiere: "Mathématiques",
+  const analyseGemini = numero => ({
+    type: "analyse-photo", titre: numero === 1 ? "Fractions" : null, matiere: "Mathématiques",
     origineMatiere: "deduite", problematique: null,
-    richesse: { estimationQuestions: nombre * 2, justification: "Des connaissances et leurs variantes." },
-    pages: Array.from({ length: nombre }, (_, index) => ({
-      numero: index + 1, sections: [index ? "Addition" : "Simplification"],
-      statut: "exploitee", bilan: "Une règle lisible.",
-      blocs: [
-        { id: "b1", titre: index ? "Addition" : "Simplification", statut: "exploite",
-          bilan: "Une règle.", inventaire: [connaissanceGemini(index)] },
-        ...(index === 1 ? [{ id: "b2", titre: "Rappel", statut: "exploite", bilan: "La règle précédente.",
-          inventaire: [{ ...connaissanceGemini(0), indice: "Exemple répété en bas de page" }] }] : [])
-      ]
-    })),
-    notions: [{
-      id: "fractions-equivalentes", titre: "Fractions", importance: "principale",
-      competences: ["Calculer"], relations: []
-    }],
-    incertitudes: []
+    // Ce chiffre trompeur ne doit jamais devenir le numéro physique de la photo.
+    numero: 99,
+    sections: [numero === 1 ? "Simplification" : "Addition"],
+    blocs: [
+      { id: "b-¡", titre: numero === 1 ? "Simplification" : "Addition", statut: "exploite",
+        bilan: "Une règle.", inventaire: [connaissanceGemini(numero - 1)] },
+      ...(numero === 2 ? [{ id: "b-¡", titre: "Rappel", statut: "exploite", bilan: "La règle précédente.",
+        inventaire: [{ ...connaissanceGemini(0), theme: "Rappel de fractions", indice: "Exemple répété en bas de page" }] }] : [])
+    ], incertitudes: []
   });
   let pendantGemini = () => {};
   const contexte = vm.createContext({
@@ -175,14 +169,17 @@ function environnement() {
         assert(!verrouille, "Les autres sessions restent utilisables pendant Gemini");
         const requete = JSON.parse(options.payload);
         const correction = requete.generationConfig.maxOutputTokens === 256;
-        const analyse = requete.contents[0].parts[0].text.includes("Analyse toutes les photos du même cours");
+        const photo = requete.contents[0].parts[0].text.match(/Photo physique (\d+)\/(\d+)/);
+        const analyse = Boolean(photo);
+        if (analyse) assert.equal(requete.contents[0].parts.length, 2, "Une seule photo par appel d'analyse");
         if (!correction) {
           requetes.push(requete);
           pendantGemini();
         }
         if (pannes.gemini) throw new Error("Gemini indisponible");
-        let contenuAnalyse = analyse ? analyseGemini(requete.contents[0].parts.length - 1) : null;
-        if (contenuAnalyse && pannes.analyse) contenuAnalyse = pannes.analyse(contenuAnalyse);
+        if (analyse && pannes.photoEnErreur === Number(photo[1])) throw new Error("Échec d'une page");
+        let contenuAnalyse = analyse ? analyseGemini(Number(photo[1])) : null;
+        if (contenuAnalyse && pannes.analyse) contenuAnalyse = pannes.analyse(contenuAnalyse, Number(photo[1]), Number(photo[2]));
         return {
           getResponseCode: () => 200,
           getContentText: () => JSON.stringify({
@@ -250,7 +247,8 @@ assert(chargerPhoto(lotId, 1, premierCours[1]).succes);
 assert.deepEqual(preparer().recues, [0, 1]);
 const analyseInitiale = appeler("analyserCours", { jeton, lotId });
 assert(analyseInitiale.succes);
-assert.equal(analyseInitiale.analyse.analyse.notions[0].id, "fractions-equivalentes");
+assert.match(analyseInitiale.analyse.analyse.notions[0].id, /^n-[0-9a-f]{32}$/);
+assert.equal(analyseInitiale.analyse.analyse.methode, "photo-par-photo-v1");
 assert.equal(analyseInitiale.analyse.analyse.schema, 3);
 assert.equal(analyseInitiale.analyse.analyse.richesse.nombreConnaissances, 2);
 assert.equal(analyseInitiale.analyse.analyse.richesse.nombreEssentielles, 2);
@@ -290,7 +288,7 @@ const resultat = valider("Fractions — révision");
 assert.deepEqual(resultat.quiz, { id: lotId, titre: "Fractions — révision", aValider: false });
 assert.deepEqual(valider("Autre titre lors d’un retour perdu").quiz, resultat.quiz);
 assert.deepEqual(generer().quiz, resultat.quiz);
-assert.equal(requetes.length, 3, "Les reprises d’archivage ne rappellent pas Gemini");
+assert.equal(requetes.length, 4, "Les reprises d’archivage ne rappellent pas Gemini");
 const fichier = quiz.fichiers.find(f => f.getName() === "Quiz_" + lotId + ".json");
 assert.equal(quiz.fichiers.length, 2);
 const dossiersArchives = [...dossiers.values()].filter(d => d.parent === archives);
@@ -306,7 +304,7 @@ assert.equal(cours.schema, 1);
 assert.deepEqual(cours.quizIds, [lotId]);
 assert.equal(cours.analyseNotions.schema, 3);
 assert.equal(sources.nom, "Cours_" + cours.id);
-assert.equal(sources.fichiers.length, 4);
+assert.equal(sources.fichiers.filter(f => !f.isTrashed()).length, 4);
 assert.equal([...dossiers.values()].filter(d => d.parent === entree).length, 1);
 assert.equal(lister().length, 2);
 const original = appeler("chargerQuiz", { jeton, id: lotId }).quiz;
@@ -341,13 +339,13 @@ assert.equal(supprimer(lotId, titreFinal).erreur, "SUPPRESSION_INTERROMPUE");
 assert(!fichier.isTrashed() && !sources.isTrashed(), "Les photos du cours restent disponibles après un échec");
 pannes.fichierCorbeille = false;
 assert.equal(supprimer(lotId, titreFinal).archiveSupprimee, false);
-assert(fichier.isTrashed() && !sources.isTrashed() && sources.fichiers.length === 4);
+assert(fichier.isTrashed() && !sources.isTrashed() && sources.fichiers.filter(f => !f.isTrashed()).length === 4);
 assert(!lister().some(quiz => quiz.id === lotId));
 assert.equal(appeler("chargerQuiz", { jeton, id: lotId }).succes, false);
 assert(supprimer(lotId, titreFinal).dejaSupprime);
 fichier.setTrashed(false);
 assert.equal(appeler("chargerQuiz", { jeton, id: lotId }).quiz.questions[0].correctes[0], 0);
-assert.equal(sources.fichiers.length, 4);
+assert.equal(sources.fichiers.filter(f => !f.isTrashed()).length, 4);
 
 assert.equal(supprimer(ancienId, "Ancien — nouveau titre").archiveSupprimee, false);
 const idAncienNom = "export-historique";
@@ -398,29 +396,27 @@ assert(listerCours().some(c => c.id === cours.id && c.schema === 1));
 assert.equal(reanalyser("../archives").erreur, "COURS_INTROUVABLE");
 assert.equal(reanalyser(crypto.randomUUID()).erreur, "COURS_INTROUVABLE");
 const essaisInvalides = [
-  a => ({ ...a, schema: 2 }),
-  a => ({ ...a, pages: a.pages.slice(0, 1) }),
-  a => { a.pages[1].blocs = []; return a; },
-  a => { a.pages[1].blocs[0].inventaire = []; return a; },
-  a => { a.pages[1].blocs[0].inventaire[0].id = "regle-1"; return a; },
-  a => { a.pages[1].blocs[0].inventaire[0].notionId = "inconnue"; return a; },
-  a => { a.pages[1].blocs[0].inventaire[0].questionCible = "Quelle règle ? Et pourquoi ?"; return a; },
-  a => { a.pages[1].blocs[1].statut = "inconnu"; return a; },
-  a => { a.pages[1].blocs[1].titre = 42; return a; },
-  a => { delete a.pages[1].blocs[1].inventaire; return a; },
-  a => { a.pages[1].statut = "illisible"; return a; },
-  a => { a.pages[1].blocs[0].statut = "contextuel"; return a; },
-  a => { a.pages[1].blocs[0].statut = "partiel"; return a; }
+  a => ({ ...a, type: "analyse-cours" }),
+  a => ({ ...a, blocs: [] }),
+  a => { a.blocs[0].inventaire = []; return a; },
+  a => { delete a.blocs[0].inventaire[0].indice; return a; },
+  a => { a.blocs[0].inventaire[0].questionCible = "Quelle règle ? Et pourquoi ?"; return a; },
+  a => { a.blocs[0].statut = "inconnu"; return a; },
+  a => { delete a.blocs[0].inventaire; return a; },
+  a => { a.blocs[0].statut = "contextuel"; return a; },
+  a => { a.blocs[0].inventaire[0].operations = ["inconnu"]; return a; }
 ];
 for (const mutation of essaisInvalides) {
   pannes.analyse = mutation;
   assert.equal(reanalyser().erreur, "ANALYSE_INDISPONIBLE");
   assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV1);
+  const diagnostic = sources.fichiers.find(f => f.getName() === "Diagnostic_Analyse_Photo.json" && !f.isTrashed());
+  assert(diagnostic);
+  assert.equal(JSON.parse(diagnostic.getBlob().getDataAsString()).numeroPhoto, 1);
 }
 pannes.analyse = a => ({
-  ...a, richesse: { estimationQuestions: 0, justification: "Rien de lisible." },
-  pages: a.pages.map(p => ({ ...p, statut: "illisible", bilan: "Image floue.", blocs: [{ id: "b1", titre: "Photo", statut: "illisible", bilan: "Flou", inventaire: [] }] })),
-  notions: [], incertitudes: ["Les photos sont illisibles."]
+  ...a, blocs: [{ titre: "Photo", statut: "illisible", bilan: "Flou", inventaire: [] }],
+  incertitudes: ["La photo est illisible."]
 });
 assert.equal(reanalyser().erreur, "ANALYSE_SANS_CONTENU");
 assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV1);
@@ -432,8 +428,19 @@ pannes.gemini = true;
 assert.equal(reanalyser().erreur, "ANALYSE_INDISPONIBLE");
 pannes.gemini = false;
 assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV1);
+// Interruption sur page 2 : la page 1 doit être enregistrée puis réutilisée.
+const avantCoupurePhoto = requetes.length;
+pannes.photoEnErreur = 2;
+simulerPendantGemini(() => assert.equal(reanalyser().erreur, "ANALYSE_EN_COURS"));
+assert.equal(reanalyser().erreur, "ANALYSE_INDISPONIBLE");
+pannes.photoEnErreur = null;
+simulerPendantGemini(() => {});
+assert.equal(requetes.length, avantCoupurePhoto + 2);
+assert(sources.fichiers.some(f => f.getName() === "RepriseAnalyse_photo_1_v1.json" && !f.isTrashed()));
 pannes.contenu = true;
 assert.equal(reanalyser().succes, false);
+assert.equal(requetes.length, avantCoupurePhoto + 3);
+assert.deepEqual(requetes.at(-1).contents[0].parts.slice(1).map(part => part.inline_data.data), [premierCours[1]]);
 pannes.contenu = false;
 assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV1);
 const sauvegarde = sources.fichiers.find(f => f.getName() === "Analyse_" + cours.id + "_schema1.bak.json");
@@ -448,7 +455,8 @@ const nombreRequetes = requetes.length;
 assert.equal(reanalyser().cours.dejaExistante, true);
 assert.equal(requetes.length, nombreRequetes, "La reprise répare le manifeste sans rappel Gemini");
 assert.equal(reanalyser().cours.nombreConnaissances, 2);
-assert.deepEqual(requetes.at(-1).contents[0].parts.slice(1).map(part => part.inline_data.data), premierCours);
+assert.deepEqual(requetes.at(-1).contents[0].parts.slice(1).map(part => part.inline_data.data), [premierCours[1]]);
+assert(!sources.fichiers.some(f => (f.getName().startsWith("RepriseAnalyse_") || f.getName() === "Diagnostic_Analyse_Photo.json") && !f.isTrashed()));
 assert.equal(JSON.parse(fichierCours.getBlob().getDataAsString()).analyseNotions.schema, 3);
 assert.equal(JSON.parse(fichierCours.getBlob().getDataAsString()).analyseNotions.fichierId, fichierAnalyse.getId());
 assert.equal(sources.fichiers.filter(f => f.getName() === fichierAnalyse.getName()).length, 1);
@@ -477,12 +485,12 @@ pannes.gemini = false;
 assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV2);
 const compteurV2 = requetes.length;
 assert.equal(reanalyser().cours.schema, 3);
-assert.equal(requetes.length, compteurV2 + 1);
+assert.equal(requetes.length, compteurV2 + 2);
 const sauvegardeV2 = sources.fichiers.find(f => f.getName() === "Analyse_" + cours.id + "_schema2.bak.json");
 assert.equal(sauvegardeV2.getBlob().getDataAsString(), texteV2);
 assert.equal(sauvegarde.getBlob().getDataAsString(), texteV1);
 assert.equal(reanalyser().cours.dejaExistante, true);
-assert.equal(requetes.length, compteurV2 + 1);
+assert.equal(requetes.length, compteurV2 + 2);
 assert.equal(fichier.getBlob().getDataAsString(), contenuQuizAvant);
 
 // Si une connaissance est retirée manuellement du résultat regroupé, le contrôle
@@ -497,41 +505,34 @@ fichierAnalyse.setContent(JSON.stringify(incomplet));
 assert(!listerCours().some(c => c.id === cours.id));
 fichierAnalyse.setContent(v3Intact);
 assert(listerCours().some(c => c.id === cours.id && c.schema === 3));
-// Cours dense simulé : quatre pages, 25 unités autonomes, une seule requête.
-// Les preuves ne viennent pas de nouvelles photos d'élève : uniquement le jeu fictif.
+// Une ancienne V3 multi-photo doit pouvoir être actualisée, sans nouveau
+// scan et sans modifier les quiz, même si les deux variantes ont le même schéma.
+const ancienneV3 = JSON.parse(v3Intact);
+delete ancienneV3.methode;
+const ancienTexteV3 = JSON.stringify(ancienneV3);
+fichierAnalyse.setContent(ancienTexteV3);
+const compteurV3 = requetes.length;
+assert(reanalyser().succes);
+assert.equal(requetes.length, compteurV3 + 2);
+assert.equal(sources.fichiers.find(f => f.getName() === "Analyse_" + cours.id + "_schema3.bak.json").getBlob().getDataAsString(), ancienTexteV3);
+
+// Cours dense simulé : quatre pages, 25 unités autonomes, quatre requêtes.
+// Les anomalies sont reproduites sur des données fictives, jamais sur celles de l'élève.
 const denseId = crypto.randomUUID();
 assert(preparer(denseId, 4).succes);
 for (let i = 0; i < 4; i++) assert(chargerPhoto(denseId, i, premierCours[i % 2]).succes);
-pannes.analyse = a => ({
-  ...a,
-  richesse: { estimationQuestions: 40, justification: "Vingt-cinq unités distinctes." },
-  pages: a.pages.map((page, index) => ({ ...page, blocs: [{
-    id: "b1", titre: "Bloc de test " + (index + 1), statut: "exploite", bilan: "Plusieurs unités distinctes.",
-    inventaire: Array.from({ length: index === 3 ? 7 : 6 }, (_, j) => {
-      const n = index * 6 + j + 1;
-      return {id: "item-" + n, notionId: "fractions-equivalentes", enonce: "Énoncé fictif " + n,
-        indice: "Indice " + n, questionCible: "Question fictive " + n + " ?", reponseCible: "Réponse " + n,
-        importance: "essentielle", operations: ["memoriser"], supportVisuel: "non"};
-    })
-  }]}))
-});
-// Les réponses réelles peuvent employer des variantes de statut, des titres
-// vides, des identifiants de blocs invalides ou dupliqués. Ces métadonnées
-// ne doivent pas empêcher de conserver la totalité des connaissances.
-const donneesDenses = pannes.analyse;
-pannes.analyse = a => {
-  const d = donneesDenses(a);
-  for (const [i, page] of d.pages.entries()) {
-    page.statut = "Exploitée";
-    delete page.bilan;
-    const bloc = page.blocs[0];
-    const inventaire = bloc.inventaire;
-    page.blocs = [
-      { id: "p_" + i, titre: "", statut: "EXPLOITÉE", bilan: null, inventaire: inventaire.slice(0, 3) },
-      { id: "p_" + i, statut: "exploité", inventaire: inventaire.slice(3) }
-    ];
-  }
-  return d;
+pannes.analyse = (a, page) => {
+  const index = page - 1;
+  const inventaire = Array.from({ length: page === 4 ? 7 : 6 }, (_, j) => {
+    const n = index * 6 + j + 1;
+    return {id: "item-¡" + n, theme: "Notion de test", enonce: "Énoncé fictif " + n,
+      indice: "Indice " + n, questionCible: "Citez la notion fictive " + n + ".", reponseCible: "Réponse " + n,
+      importance: "essentielle", operations: ["memoriser", "analyser"], supportVisuel: n === 25 ? "oui" : "non"};
+  });
+  return { ...a, numero: 99, blocs: [
+    { id: "p_¡", titre: "", statut: "EXPLOITÉE", bilan: null, inventaire: inventaire.slice(0, 3) },
+    { id: "p_¡", statut: "exploité", inventaire: inventaire.slice(3) }
+  ] };
 };
 const avantDense = requetes.length;
 const dense = appeler("analyserCours", { jeton, lotId: denseId });
@@ -540,25 +541,31 @@ assert(dense.succes);
 assert.equal(dense.analyse.analyse.richesse.nombreConnaissances, 25);
 assert.equal(dense.analyse.analyse.richesse.nombreEntreesInventaire, 25);
 assert.equal(dense.analyse.analyse.richesse.nombreBlocs, 8);
-for (const page of dense.analyse.analyse.pages) {
+assert.equal(dense.analyse.analyse.richesse.estimationQuestions, 24);
+for (const [i, page] of dense.analyse.analyse.pages.entries()) {
+  assert.equal(page.numero, i+1);
   assert.equal(page.statut, "exploitee");
   assert.deepEqual(page.blocs.map(b => b.id), ["b1", "b2"]);
   assert(page.blocs.every(b => b.titre && b.bilan && b.statut === "exploite"));
 }
 for (const c of dense.analyse.analyse.notions[0].connaissances) {
-  const numero = Number(c.id.slice(5));
+  const numero = Number(c.enonce.match(/\d+$/)[0]);
   const page = Math.min(4, Math.ceil(numero / 6));
   const rang = numero - (page - 1) * 6;
+  assert.match(c.id, /^c-[0-9a-f]{32}$/);
   assert.equal(c.sources.length, 1);
   assert.equal(c.sources[0].page, page);
   assert.equal(c.sources[0].bloc, rang <= 3 ? "b1" : "b2");
+  assert.deepEqual(c.operations, ["memoriser", "comprendre"]);
+  assert.equal(c.supportVisuel, numero === 25 ? "necessaire" : "non");
 }
-
 assert.equal(dense.analyse.analyse.notions[0].connaissances.length, 25);
-assert.equal(requetes.length, avantDense + 1);
+assert.equal(requetes.length, avantDense + 4);
+assert.deepEqual(requetes.slice(avantDense).map(r => r.contents[0].parts[1].inline_data.data),
+  [premierCours[0], premierCours[1], premierCours[0], premierCours[1]]);
 assert(appeler("analyserCours", { jeton, lotId: denseId }).succes);
-assert.equal(requetes.length, avantDense + 1);
-console.log("OK — inventaire dense de 25 unités, regroupement sans perte et une seule requête");
+assert.equal(requetes.length, avantDense + 4);
+console.log("OK — inventaire dense de 25 unités, regroupement sans perte, quatre photos isolées");
 
 console.log("OK — analyse enrichie, validation de couverture, réanalyse isolée et reprise");
 
