@@ -113,6 +113,14 @@
   <p id="progressionLot" role="status"></p>
 </div>
 
+<details class="carte" id="diagnosticAnalyse">
+  <summary>Test — Analyse pédagogique des cours</summary>
+  <p>Mettre à jour un cours archivé sans rescanner ses photos. Les questionnaires existants ne sont pas modifiés.</p>
+  <button type="button" id="listerCoursAnalyse">Afficher les cours archivés</button>
+  <div id="listeCoursAnalyse"></div>
+  <p id="messageAnalyse" role="status"></p>
+</details>
+
 <script>
 const CLE_SESSION = "revisFacileTestConnexion:" + location.pathname;
 let session = null;
@@ -142,13 +150,14 @@ function terminerSession(message = "", effacerStockage = true) {
   }
   document.getElementById("espaceRevision").hidden = true;
   document.getElementById("zoneQuiz").hidden = true;
-  for (const id of ["listeQuiz", "reponsesQuiz", "correctionQuiz"]) {
+  for (const id of ["listeQuiz", "reponsesQuiz", "correctionQuiz", "listeCoursAnalyse"]) {
     document.getElementById(id).replaceChildren();
   }
   for (const id of ["titreQuiz", "questionQuiz", "progressionQuiz", "scoreFinalQuiz"]) {
     document.getElementById(id).textContent = "";
   }
   document.getElementById("messageQuiz").textContent = "";
+  document.getElementById("messageAnalyse").textContent = "";
   document.getElementById("messageSession").textContent = "";
   reinitialiserPhotos();
   fermerRenommage();
@@ -633,6 +642,9 @@ const MESSAGES_LOT = {
   GENERATION_EN_COURS: "La génération est peut-être encore en cours. Attends quelques minutes avant de réessayer.",
   ANALYSE_EN_COURS: "L’analyse est peut-être encore en cours. Attends quelques minutes avant de réessayer.",
   ANALYSE_INDISPONIBLE: "Gemini n’a pas pu analyser le cours. Réessaie dans un instant.",
+  ANALYSE_SANS_CONTENU: "Aucune connaissance exploitable n’a été identifiée. Vérifie la lisibilité et le contenu des photos.",
+  COURS_INTROUVABLE: "Ce cours archivé est introuvable.",
+  COURS_AMBIGU: "Plusieurs dossiers correspondent au même cours. Vérifie les archives.",
   ANALYSE_INVALIDE: "L’analyse du cours est inutilisable. Réessaie la génération.",
   GEMINI_NON_CONFIGURE: "La génération n’est pas encore configurée.",
   GEMINI_INDISPONIBLE: "Gemini n’a pas pu créer le questionnaire. Réessaie dans un instant.",
@@ -667,7 +679,7 @@ async function appelerAvecDelai(action, parametres) {
   const interruption = new Promise((_, rejeter) => {
     horsLigne = () => rejeter(new Error(messageHorsLigne));
     window.addEventListener("offline", horsLigne);
-    const generation = action === "genererQuiz" || action === "analyserCours";
+    const generation = action === "genererQuiz" || action === "analyserCours" || action === "reanalyserCours";
     minuterie = setTimeout(() => {
       rejeter(new Error(generation
         ? "La réponse tarde. L’analyse ou le questionnaire est peut-être encore en cours. Appuie sur Réessayer pour vérifier."
@@ -995,6 +1007,64 @@ window.addEventListener("storage", event => {
     terminerSession("La session a changé dans un autre onglet.", false);
   }
 });
+
+// Outil de validation présent uniquement sur la page intégrée au serveur TEST.
+async function afficherCoursAnalyseTest() {
+  const courante = session;
+  const zone = document.getElementById("listeCoursAnalyse");
+  const message = document.getElementById("messageAnalyse");
+  const boutonListe = document.getElementById("listerCoursAnalyse");
+  if (!courante || boutonListe.disabled) return;
+  boutonListe.disabled = true;
+  zone.replaceChildren();
+  message.textContent = "Recherche des cours archivés…";
+  try {
+    const donnees = await appelerLot("listerCoursAnalyse", {});
+    if (!donnees || session !== courante) return;
+    if (!Array.isArray(donnees.cours)) throw new Error("Liste indisponible.");
+    message.textContent = donnees.cours.length ? "" : "Aucun cours archivé.";
+    for (const cours of donnees.cours) {
+      const ligne = document.createElement("p");
+      const titre = document.createElement("strong");
+      titre.textContent = cours.titre;
+      const statut = document.createElement("span");
+      statut.textContent = cours.schema === 2
+        ? " — Analyse enrichie : " + cours.nombreConnaissances + " connaissances (" + cours.nombreEssentielles + " essentielles)."
+        : cours.schema === 1 ? " — Ancienne analyse." : " — Sans analyse.";
+      const bouton = document.createElement("button");
+      bouton.type = "button";
+      bouton.textContent = cours.schema === 2 ? "Vérifier l’enregistrement" : "Actualiser l’analyse";
+      bouton.onclick = async () => {
+        if (session !== courante || bouton.disabled || boutonListe.disabled) return;
+        bouton.disabled = true;
+        boutonListe.disabled = true;
+        message.textContent = "Analyse de « " + cours.titre + " »…";
+        try {
+          const resultat = await appelerLot("reanalyserCours", { coursId: cours.id });
+          if (!resultat || session !== courante) return;
+          const nouveau = resultat.cours;
+          statut.textContent = " — Analyse enrichie : " + nouveau.nombreConnaissances + " connaissances (" + nouveau.nombreEssentielles + " essentielles).";
+          bouton.textContent = "Vérifier l’enregistrement";
+          message.textContent = "Analyse enregistrée. Les photos et les questionnaires n’ont pas été modifiés.";
+        } catch (erreur) {
+          if (session === courante) message.textContent = erreur.message;
+        } finally {
+          bouton.disabled = false;
+          boutonListe.disabled = false;
+        }
+      };
+      ligne.appendChild(titre);
+      ligne.appendChild(statut);
+      ligne.appendChild(bouton);
+      zone.appendChild(ligne);
+    }
+  } catch (erreur) {
+    if (session === courante) message.textContent = erreur.message;
+  } finally {
+    boutonListe.disabled = false;
+  }
+}
+document.getElementById("listerCoursAnalyse").addEventListener("click", afficherCoursAnalyseTest);
 
 try {
   const memorisee = JSON.parse(localStorage.getItem(CLE_SESSION));

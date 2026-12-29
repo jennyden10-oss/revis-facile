@@ -1,5 +1,16 @@
 # Cahier des charges — Révis'Facile
 
+## Étape 2 bis — Analyse détaillée des cours
+
+**Statut : développement et simulations réalisés ; validation pédagogique sur les cours réels de TEST à effectuer.**
+
+- Analyser chaque page et chaque partie visible, y compris les informations portées par des documents visuels.
+- Décomposer les notions en connaissances élémentaires avec identifiant, importance, indice source et numéro de photo. Ne pas traiter des connaissances absentes ou illisibles.
+- Distinguer mémorisation, compréhension, application et nécessité d’un support visuel.
+- Enregistrer la couverture page par page, les incertitudes et le nombre de connaissances distinctes et essentielles. L’estimation des variantes possibles n’est ni le nombre de questions d’une séance ni un objectif obligatoire.
+- Conserver les analyses de schéma 1 et les anciens questionnaires. Dans la page intégrée au serveur TEST, actualiser volontairement un seul cours archivé à la fois, sans nouveau scan : sauvegarder la version précédente, mettre à jour le manifeste, ne modifier ni les photos ni les questionnaires. La répétition d’une opération terminée ne rappelle pas Gemini.
+- La validation du JSON vérifie la cohérence structurelle et les références aux pages, pas l’exactitude du contenu lu par Gemini. Vérifier les analyses de la leçon courte sur les volcans et de la séquence dense sur l’Islam avant l’étape 3.
+
 ## Étape 3 V2 — Banque de questions
 
 **Statut : cadrage pédagogique validé. Son développement ne commencera qu'après la validation de l'étape 2 bis.**

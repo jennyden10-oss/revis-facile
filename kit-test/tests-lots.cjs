@@ -19,7 +19,8 @@ function environnement() {
     ["DOSSIER_TRAITES", "archives"],
     ["CODE_ACCES", "code fictif"],
     ["SESSION_SECRET", crypto.randomBytes(32).toString("hex")],
-    ["GEMINI_API_KEY", "clé simulée"]
+    ["GEMINI_API_KEY", "clé simulée"],
+    ["REVIS_FACILE_PREPRODUCTION", "oui"]
   ]);
   const pannes = { gemini: false, deplacement: false, publication: false, contenu: false, apresCreationPhoto: false };
   Object.assign(pannes, { archiveCorbeille: false, fichierCorbeille: false, apresFichierCorbeille: false, restaurerArchive: false });
@@ -36,6 +37,7 @@ function environnement() {
       },
       getParents: () => iterateur(contenu.parent ? [contenu.parent] : []),
       getFiles: () => iterateur(contenu.fichiers),
+      getFolders: () => iterateur([...dossiers.values()].filter(d => d.parent === contenu)),
       getFilesByName: nomFichier => iterateur(contenu.fichiers.filter(f => f.getName() === nomFichier)),
       getFoldersByName: nomDossier => iterateur([...dossiers.values()].filter(
         d => d.nom === nomDossier && d.parent === contenu
@@ -63,7 +65,7 @@ function environnement() {
             if (valeur && pannes.apresFichierCorbeille) throw new Error("Réponse Drive perdue");
           },
           setContent: texte => {
-            if (pannes.contenu) throw new Error("Écriture interrompue");
+            if (pannes.contenu || (pannes.manifeste && nomFichier.startsWith("Cours_"))) throw new Error("Écriture interrompue");
             blob = creerBlob(Buffer.from(texte), mime, nomFichier);
           },
           setName: nouveau => {
@@ -107,12 +109,25 @@ function environnement() {
       choix: ["3/4", "1/2"], correctes: [0], explication: "On divise par 2."
     }]
   };
-  const analyseGemini = {
-    schema: 1, type: "analyse-cours", titre: "Fractions", matiere: "Mathématiques",
-    richesse: { estimationQuestions: 8, justification: "Plusieurs règles et applications." },
-    notions: [{ id: "fractions-equivalentes", titre: "Fractions équivalentes", importance: "principale", elements: ["6/8 équivaut à 3/4"], competences: ["simplifier une fraction"], relations: [] }],
+  const analyseGemini = nombre => ({
+    schema: 2, type: "analyse-cours", titre: "Fractions", matiere: "Mathématiques",
+    origineMatiere: "deduite", problematique: null,
+    richesse: { estimationQuestions: nombre * 2, justification: "Des connaissances et leurs variantes." },
+    pages: Array.from({ length: nombre }, (_, index) => ({
+      numero: index + 1, sections: [index ? "Addition" : "Simplification"],
+      statut: "exploitee", bilan: "Une règle lisible."
+    })),
+    notions: [{
+      id: "fractions-equivalentes", titre: "Fractions", importance: "principale",
+      competences: ["Calculer"], relations: [],
+      connaissances: Array.from({ length: nombre }, (_, index) => ({
+        id: "regle-" + (index + 1), enonce: index ? "On additionne les numérateurs." : "On peut simplifier 6/8 en 3/4.",
+        importance: "essentielle", sources: [{ page: index + 1, indice: index ? "Addition de fractions" : "6/8 = 3/4" }],
+        operations: ["memoriser", "appliquer"], supportVisuel: "non"
+      }))
+    }],
     incertitudes: []
-  };
+  });
   let pendantGemini = () => {};
   const contexte = vm.createContext({
     console: { error() {}, warn() {} },
@@ -157,19 +172,22 @@ function environnement() {
           pendantGemini();
         }
         if (pannes.gemini) throw new Error("Gemini indisponible");
+        let contenuAnalyse = analyse ? analyseGemini(requete.contents[0].parts.length - 1) : null;
+        if (contenuAnalyse && pannes.analyse) contenuAnalyse = pannes.analyse(contenuAnalyse);
         return {
           getResponseCode: () => 200,
           getContentText: () => JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(correction ? { correcte: true } : analyse ? analyseGemini : quizGemini) }] } }]
+            candidates: [{ finishReason: pannes.tronquee && analyse ? "MAX_TOKENS" : "STOP", content: { parts: [{ text: JSON.stringify(correction ? { correcte: true } : analyse ? contenuAnalyse : quizGemini) }] } }]
           })
         };
       }
     }
   });
-  vm.runInContext(fs.readFileSync(path.join(dossierProjet, "Code.gs"), "utf8"), contexte);
-  const appeler = (action, donnees = {}) => JSON.parse(contexte.doPost({
-    postData: { contents: JSON.stringify({ ...donnees, action }) }
-  }).getContent());
+  const kitServeur = process.env.TEST_SERVEUR_KIT === "1";
+  vm.runInContext(fs.readFileSync(path.join(dossierProjet, kitServeur ? "kit-test/Code.gs" : "Code.gs"), "utf8"), contexte);
+  const appeler = (action, donnees = {}) => kitServeur
+    ? JSON.parse(JSON.stringify(contexte.appelerTest(action, donnees)))
+    : JSON.parse(contexte.doPost({ postData: { contents: JSON.stringify({ ...donnees, action }) } }).getContent());
   return {
     appeler, dossiers, entree, quiz, archives, pannes, requetes, props,
     simulerPendantGemini: callback => { pendantGemini = callback; }
@@ -200,7 +218,7 @@ quiz.createFile("Quiz_" + ancienId + ".json", JSON.stringify({
   id: ancienId, titre: "Ancien questionnaire", questions: [{}]
 }), "application/json");
 
-for (const action of ["preparerLot", "ajouterPhoto", "analyserCours", "genererQuiz", "validerTitre", "renommerQuiz", "supprimerQuiz"]) {
+for (const action of ["preparerLot", "ajouterPhoto", "analyserCours", "listerCoursAnalyse", "reanalyserCours", "genererQuiz", "validerTitre", "renommerQuiz", "supprimerQuiz"]) {
   assert.equal(appeler(action, { lotId }).erreur, "SESSION_INVALIDE");
 }
 assert.equal(preparer(lotId, 9).erreur, "NOMBRE_PHOTOS");
@@ -224,6 +242,11 @@ assert.deepEqual(preparer().recues, [0, 1]);
 const analyseInitiale = appeler("analyserCours", { jeton, lotId });
 assert(analyseInitiale.succes);
 assert.equal(analyseInitiale.analyse.analyse.notions[0].id, "fractions-equivalentes");
+assert.equal(analyseInitiale.analyse.analyse.schema, 2);
+assert.equal(analyseInitiale.analyse.analyse.richesse.nombreConnaissances, 2);
+assert.equal(analyseInitiale.analyse.analyse.richesse.nombreEssentielles, 2);
+assert.equal(analyseInitiale.analyse.analyse.pages.length, 2);
+assert.deepEqual(analyseInitiale.analyse.analyse.notions[0].elements, ["On peut simplifier 6/8 en 3/4.", "On additionne les numérateurs."]);
 const requetesApresAnalyse = requetes.length;
 assert(appeler("analyserCours", { jeton, lotId }).succes);
 assert.equal(requetes.length, requetesApresAnalyse, "Une analyse existante est réutilisée sans appel Gemini");
@@ -268,7 +291,7 @@ const cours = JSON.parse(fichierCours.getBlob().getDataAsString());
 assert.equal(cours.type, "cours");
 assert.equal(cours.schema, 1);
 assert.deepEqual(cours.quizIds, [lotId]);
-assert.equal(cours.analyseNotions.schema, 1);
+assert.equal(cours.analyseNotions.schema, 2);
 assert.equal(sources.nom, "Cours_" + cours.id);
 assert.equal(sources.fichiers.length, 4);
 assert.equal([...dossiers.values()].filter(d => d.parent === entree).length, 1);
@@ -345,6 +368,77 @@ const fichierArchiveExterne = quiz.createFile("Quiz_" + idArchiveExterne + ".jso
 }), "application/json");
 assert.equal(supprimer(idArchiveExterne, "Lien déplacé").erreur, "ARCHIVE_INTROUVABLE");
 assert(!fichierArchiveExterne.isTrashed() && !entree.isTrashed());
+// Étape 2 bis : relecture explicite d'un cours archivé, même après suppression du quiz.
+const fichierAnalyse = sources.fichiers.find(f => f.getName() === "Analyse_" + cours.id + ".json");
+const analyseV1 = {
+  schema: 1, type: "analyse-cours", titre: "Fractions", matiere: "Mathématiques", coursId: cours.id,
+  richesse: { estimationQuestions: 2, justification: "Ancienne estimation." },
+  notions: [{ id: "fractions-equivalentes", titre: "Fractions", importance: "principale", elements: ["Simplifier"], competences: [], relations: [] }], incertitudes: []
+};
+const texteV1 = JSON.stringify(analyseV1);
+fichierAnalyse.setContent(texteV1);
+fichierCours.setContent(JSON.stringify({ ...cours, analyseNotions: { schema: 1, fichierId: fichierAnalyse.getId(), genereeLe: null } }));
+const contenuQuizAvant = fichier.getBlob().getDataAsString();
+const listerCours = () => appeler("listerCoursAnalyse", { jeton }).cours;
+const reanalyser = (coursId = cours.id) => appeler("reanalyserCours", { jeton, coursId });
+assert(listerCours().some(c => c.id === cours.id && c.schema === 1));
+assert.equal(reanalyser("../archives").erreur, "COURS_INTROUVABLE");
+assert.equal(reanalyser(crypto.randomUUID()).erreur, "COURS_INTROUVABLE");
+const essaisInvalides = [
+  a => ({ ...a, schema: 1 }),
+  a => ({ ...a, pages: a.pages.slice(0, 1) }),
+  a => { a.notions[0].connaissances[1].sources[0].page = 9; return a; },
+  a => { a.notions[0].connaissances[1].id = a.notions[0].connaissances[0].id; return a; },
+  a => { a.notions[0].connaissances[1].enonce = a.notions[0].connaissances[0].enonce; return a; },
+  a => { a.notions[0].connaissances[1].sources[0].page = 1; return a; },
+  a => { a.pages[1].statut = "illisible"; return a; }
+];
+for (const mutation of essaisInvalides) {
+  pannes.analyse = mutation;
+  assert.equal(reanalyser().erreur, "ANALYSE_INDISPONIBLE");
+  assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV1);
+}
+pannes.analyse = a => ({
+  ...a, richesse: { estimationQuestions: 0, justification: "Rien de lisible." },
+  pages: a.pages.map(p => ({ ...p, statut: "illisible", bilan: "Image floue." })),
+  notions: [], incertitudes: ["Les photos sont illisibles."]
+});
+assert.equal(reanalyser().erreur, "ANALYSE_SANS_CONTENU");
+assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV1);
+pannes.analyse = null;
+pannes.tronquee = true;
+assert.equal(reanalyser().erreur, "ANALYSE_INDISPONIBLE");
+pannes.tronquee = false;
+pannes.gemini = true;
+assert.equal(reanalyser().erreur, "ANALYSE_INDISPONIBLE");
+pannes.gemini = false;
+assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV1);
+pannes.contenu = true;
+assert.equal(reanalyser().succes, false);
+pannes.contenu = false;
+assert.equal(fichierAnalyse.getBlob().getDataAsString(), texteV1);
+const sauvegarde = sources.fichiers.find(f => f.getName() === "Analyse_" + cours.id + "_schema1.bak.json");
+assert.equal(sauvegarde.getBlob().getDataAsString(), texteV1);
+fichier.setTrashed(true);
+simulerPendantGemini(() => assert.equal(reanalyser().erreur, "ANALYSE_EN_COURS"));
+pannes.manifeste = true;
+assert.equal(reanalyser().succes, false, "Échec d'écriture du lien après sauvegarde de la nouvelle analyse");
+pannes.manifeste = false;
+simulerPendantGemini(() => {});
+const nombreRequetes = requetes.length;
+assert.equal(reanalyser().cours.dejaExistante, true);
+assert.equal(requetes.length, nombreRequetes, "La reprise répare le manifeste sans rappel Gemini");
+assert.equal(reanalyser().cours.nombreConnaissances, 2);
+assert.deepEqual(requetes.at(-1).contents[0].parts.slice(1).map(part => part.inline_data.data), premierCours);
+assert.equal(JSON.parse(fichierCours.getBlob().getDataAsString()).analyseNotions.schema, 2);
+assert.equal(JSON.parse(fichierCours.getBlob().getDataAsString()).analyseNotions.fichierId, fichierAnalyse.getId());
+assert.equal(sources.fichiers.filter(f => f.getName() === fichierAnalyse.getName()).length, 1);
+assert.equal(fichier.getBlob().getDataAsString(), contenuQuizAvant);
+assert(fichier.isTrashed() && !sources.isTrashed());
+assert.equal(sauvegarde.getBlob().getDataAsString(), texteV1);
+fichier.setTrashed(false);
+console.log("OK — analyse enrichie, validation de couverture, réanalyse isolée et reprise");
+
 console.log("OK — mise en corbeille, retour arrière, reprise et restauration");
 
 console.log("OK — sessions, limites, isolation, reprises, archivage et anciens questionnaires");
@@ -403,12 +497,7 @@ async function testerInterface(kit = false) {
       dernierLot = data.lotId || dernierLot;
       historiques.push(data);
       if (data.action === "ajouterPhoto") envoyees.push(data.indexPhoto);
-      // L'analyse est prise en charge par le serveur TEST version 9. Le kit
-      // historique simulé ici ne l'embarque pas, elle est donc simulée pour
-      // vérifier le nouvel enchaînement de l'interface sans modifier ses données.
-      const resultat = data.action === "analyserCours"
-        ? { succes: true, analyse: { dejaExistante: true } }
-        : appeler(data.action, data);
+      const resultat = appeler(data.action, data);
       if (data.action === "ajouterPhoto" && coupeEnvoi ||
           data.action === "genererQuiz" && coupeGeneration ||
           data.action === "validerTitre" && coupeValidation ||
@@ -482,14 +571,23 @@ async function testerInterface(kit = false) {
   }));
 
   async function attendreAppel(action) {
-    for (let tentative = 0; tentative < 100; tentative++) {
+    for (let tentative = 0; tentative < 300; tentative++) {
       if (appelSuspendu?.action === action) return appelSuspendu;
-      await new Promise(setImmediate);
+      await new Promise(resolve => setTimeout(resolve, 10));
     }
     assert.fail("Appel jamais suspendu : " + action);
   }
 
   let page = navigateur();
+  if (kit) {
+    await page.lire("listerCoursAnalyse").listeners.click();
+    assert(page.lire("listeCoursAnalyse").children.length > 0);
+    const ligne = page.lire("listeCoursAnalyse").children[0];
+    const compteur = requetes.length;
+    await ligne.children[2].onclick();
+    assert.match(page.lire("messageAnalyse").textContent, /Analyse enregistrée/);
+    assert.equal(requetes.length, compteur, "Un cours à jour n’est pas réanalysé");
+  }
   page.lire("photosCours").files = fichiers;
   page.lire("photosCours").listeners.change();
   assert.match(page.lire("nombrePhotos").textContent, /^2 photos/);

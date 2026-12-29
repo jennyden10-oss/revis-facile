@@ -47,3 +47,17 @@ $aleatoireSession.Dispose()
 La page d’essai est hébergée par Apps Script. Elle permet de tester la sélection, la compression, les sessions, Gemini et Drive sur Firefox Android et sur ordinateur. La communication depuis le domaine GitHub Pages reste à valider séparément. Si une exécution est interrompue brutalement, son lot peut rester réservé jusqu’à dix minutes avant de pouvoir être repris.
 
 Les contrôles locaux utilisent seulement les images fictives et des simulations de Drive, Gemini et du navigateur. Depuis la racine du dépôt, exécuter `node kit-test/tests-lots.cjs`.
+
+
+## Étape 2 bis — Vérifier l’analyse pédagogique enrichie
+
+1. Dans le projet **Révis’Facile – TEST** du compte secondaire, remplacer uniquement `Code.gs` et `Index.html` par les fichiers de ce dossier. Ne pas relancer `installerTest`. Conserver toutes les propriétés existantes.
+2. Enregistrer, puis dans **Déployer → Gérer les déploiements**, modifier le déploiement TEST utilisé par la préproduction (crayon, **Nouvelle version**, Déployer). Conserver la même URL `/exec`.
+3. Sur ordinateur, ouvrir directement l’URL `/exec` TEST (pas le site GitHub Pages). Se connecter avec le code familial de test. Déplier **Test — Analyse pédagogique des cours**, puis cliquer sur **Afficher les cours archivés**.
+4. Choisir le cours des volcans déjà archivé ; cliquer sur **Actualiser l’analyse**. Un succès indique le nombre de connaissances et d'essentielles. Réessayer si le serveur est encore en cours ; ne pas créer un nouveau quiz pour cet essai. Procéder ensuite de même avec le cours sur l’Islam. Un cours dont le quiz a été supprimé reste réanalysable tant que ses sources archivées sont présentes.
+5. Pour chaque cours, dans Drive, vérifier le dossier `Archives/Cours Révis'Facile/Cours_<id>`. Télécharger le fichier `Analyse_<id>.json` actualisé (schéma 2). L’ancien fichier reste conservé sous `Analyse_<id>_schema1.bak.json` s'il existait. Le manifeste pointe vers l'analyse de schéma 2 avec le même identifiant Drive. Les photos et quiz existants restent en place.
+6. Comparer les analyses avec les sources : connaissances distinctes, références aux photos, couverture de toutes les parties, exactitude, importance et incertitudes. Le test doit porter sur la lecture réelle de Gemini ; les tests automatisés ne garantissent pas la qualité de son interprétation.
+
+Le panneau est réservé à la page intégrée au serveur TEST ; il n’apparaît pas sur l’application Android de préproduction. L’interface de révision, le nombre de questions actuel et le mode de correction ne sont pas refondus lors de cette étape. La préproduction existante peut continuer à utiliser son URL et sa session. Le dépôt de préproduction n’a pas à être republié pour cet essai.
+
+Tests locaux : `node kit-test/tests-lots.cjs` (serveur de production simulé), `TEST_SERVEUR_KIT=1 node kit-test/tests-lots.cjs` (serveur TEST simulé), `node preproduction/tests-configuration.cjs`.
