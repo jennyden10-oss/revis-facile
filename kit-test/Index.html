@@ -1028,12 +1028,12 @@ async function afficherCoursAnalyseTest() {
       const titre = document.createElement("strong");
       titre.textContent = cours.titre;
       const statut = document.createElement("span");
-      statut.textContent = cours.schema === 2
-        ? " — Analyse enrichie : " + cours.nombreConnaissances + " connaissances (" + cours.nombreEssentielles + " essentielles)."
-        : cours.schema === 1 ? " — Ancienne analyse." : " — Sans analyse.";
+      statut.textContent = cours.schema >= 2
+        ? " — Analyse v" + cours.schema + " : " + cours.nombreConnaissances + " connaissances (" + cours.nombreEssentielles + " essentielles)."
+        : cours.schema === 1 ? " — Ancienne analyse v1." : " — Sans analyse.";
       const bouton = document.createElement("button");
       bouton.type = "button";
-      bouton.textContent = cours.schema === 2 ? "Vérifier l’enregistrement" : "Actualiser l’analyse";
+      bouton.textContent = cours.schema === 3 ? "Vérifier l’enregistrement" : "Actualiser l’analyse";
       bouton.onclick = async () => {
         if (session !== courante || bouton.disabled || boutonListe.disabled) return;
         bouton.disabled = true;
@@ -1043,7 +1043,8 @@ async function afficherCoursAnalyseTest() {
           const resultat = await appelerLot("reanalyserCours", { coursId: cours.id });
           if (!resultat || session !== courante) return;
           const nouveau = resultat.cours;
-          statut.textContent = " — Analyse enrichie : " + nouveau.nombreConnaissances + " connaissances (" + nouveau.nombreEssentielles + " essentielles).";
+          if (nouveau.schema !== 3) throw new Error("Le serveur TEST n’est pas encore à jour (analyse v3 attendue).");
+          statut.textContent = " — Analyse v3 : " + nouveau.nombreConnaissances + " connaissances (" + nouveau.nombreEssentielles + " essentielles).";
           bouton.textContent = "Vérifier l’enregistrement";
           message.textContent = "Analyse enregistrée. Les photos et les questionnaires n’ont pas été modifiés.";
         } catch (erreur) {
