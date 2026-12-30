@@ -1348,6 +1348,8 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert.match(page.lire("personnalisationAccueil").textContent,/Renard des lueurs/);
   await page.contexte.selectionnerCollection("compagnon-chouette");
   assert.match(page.lire("personnalisationAccueil").textContent,/Chouette lunaire/);
+  assert(page.lire("compagnonAccueil").children[0].src.endsWith("compagnon-chouette-scene.webp"));
+  assert.equal(page.lire("compagnonAccueil").textContent,"");
   await page.contexte.selectionnerCollection("lieu-clairiere");
   assert.equal(page.contexte.document.body.dataset.lieuMagique,"lieu-clairiere");
   await page.contexte.selectionnerCollection("lieu-bibliotheque");
@@ -1356,6 +1358,9 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert.match(page.lire("personnalisationAccueil").textContent,/Grimoire/);
   await page.contexte.selectionnerCollection("objet-potion");
   assert.match(page.lire("personnalisationAccueil").textContent,/Potion/);
+  assert(page.lire("objetAccueil").children[0].src.endsWith("objet-potion-scene.webp"));
+  assert.equal(page.lire("objetAccueil").textContent,"");
+  assert(page.lire("imageLieuAccueil").src.endsWith("lieu-bibliotheque.webp"));
   page.contexte.retourAccueilRevision();
   assert(page.lire("collectionRevision").hidden && !page.lire("accueilRevision").hidden);
   assert(!page.lire("navigationPrincipale").hidden);

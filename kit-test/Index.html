@@ -60,15 +60,18 @@
     .pied-accueil {display:flex;justify-content:center;padding:12px 0 0;}
     #messageSession {color:#805b20;font-size:13px;}
     #messageSession:empty {display:none}
-    .univers-accueil {min-height:174px;position:relative;overflow:hidden;border-radius:22px;padding:18px;color:#fff;background:#185965;display:flex;align-items:flex-end;box-shadow:0 8px 22px rgba(20,66,79,.18);isolation:isolate;z-index:0;}
+    .univers-accueil {min-height:192px;position:relative;overflow:hidden;border-radius:22px;padding:18px;color:#fff;background:#185965;display:flex;align-items:flex-end;box-shadow:0 8px 22px rgba(20,66,79,.18);isolation:isolate;z-index:0;}
     .univers-fond {position:absolute;width:100%;height:100%;object-fit:cover;inset:0;top:0;left:0;z-index:-2}
-    .univers-accueil:before {content:"";position:absolute;inset:0;top:0;left:0;right:0;bottom:0;background:linear-gradient(90deg,rgba(5,38,47,.9) 0%,rgba(5,38,47,.58) 57%,rgba(5,38,47,.12) 100%);z-index:-1}
+    .univers-accueil:before {content:"";position:absolute;inset:0;top:0;left:0;right:0;bottom:0;background:linear-gradient(90deg,rgba(5,38,47,.86) 0%,rgba(5,38,47,.54) 48%,rgba(5,38,47,.06) 80%,transparent 100%);z-index:-1}
     .univers-texte {flex:1;min-width:0;padding-right:10px;}
     .univers-texte h2 {color:white;font-size:21px;line-height:1.15;margin:0 0 8px;text-shadow:0 1px 5px #16363b;}
     #personnalisationAccueil {font-size:12px;color:#e5fff7;line-height:1.4;margin:0}
-    .univers-figures {display:flex;flex-direction:column;align-items:center;flex:0 0 78px;}
+    .univers-figures {position:relative;flex:0 0 46%;max-width:198px;height:156px;align-self:flex-end;margin-bottom:-9px;min-width:0;pointer-events:none;}
     .mini-illustration {display:block;background:rgba(255,255,255,.92);width:72px;height:72px;position:relative;overflow:hidden;border-radius:17px;text-align:center;line-height:72px;font-size:32px;color:#16464e;box-shadow:0 2px 8px #183a4899;border:1px solid #cfeee8}
-    .mini-illustration.objet {width:40px;height:40px;line-height:40px;font-size:22px;border-radius:12px;margin-top:-10px;margin-left:48px;position:relative}
+    .univers-figures .mini-illustration {position:absolute;background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible;text-shadow:0 2px 6px #082a42;}
+    #compagnonAccueil {width:84%;height:100%;left:0;bottom:2px;line-height:145px;font-size:65px;}
+    #objetAccueil {width:46%;height:46%;right:-3px;bottom:0;line-height:66px;font-size:32px;}
+    .univers-figures .mini-illustration img {object-fit:contain;object-position:center bottom;filter:drop-shadow(0 5px 5px rgba(0,22,32,.48));}
     .mini-illustration img,.icone-collection img {position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
     .titre-section {display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
     .titre-section h2 {margin:0}
@@ -172,7 +175,7 @@
     #messageGainQuiz:not(:empty) {color:#155e63;font-weight:750;background:#e3f6ef;border:1px solid #c6e8de;border-radius:14px;padding:14px;font-size:16px;margin:15px 0;}
     #messageSauvegardeQuiz {font-size:13px;color:#466b65;}
     #boutonFinRetour {width:100%;margin-top:14px;}
-    @media(max-width:375px){body{padding-left:12px;padding-right:12px}.carte{padding:16px}.liste-cours-carte,#collectionRevision{padding:13px}.univers-accueil{padding:13px;min-height:162px}.univers-texte h2{font-size:20px}.marque h1{font-size:21px}.marque-icone{width:32px;height:32px}.ligne-cours .bouton-cours-revision{font-size:14px}}
+    @media(max-width:375px){body{padding-left:12px;padding-right:12px}.carte{padding:16px}.liste-cours-carte,#collectionRevision{padding:13px}.univers-accueil{padding:13px;min-height:184px}.univers-figures{height:150px}.univers-texte h2{font-size:20px}.marque h1{font-size:21px}.marque-icone{width:32px;height:32px}.ligne-cours .bouton-cours-revision{font-size:14px}}
     @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
     [hidden] {display:none!important}
   </style>
@@ -764,14 +767,23 @@ const IDS_ILLUSTRATIONS = new Set(["compagnon-renard","compagnon-chouette","comp
 function urlIllustration(id){
   return IDS_ILLUSTRATIONS.has(id)?BASE_ILLUSTRATIONS+id+".webp":"";
 }
-function illustrerElement(zone,element){
+function illustrerElement(zone,element,scene=false){
   if(!zone)return;
   zone.textContent=element?.icone||"";
   const url=urlIllustration(element?.id);
   if(!url)return;
   const img=document.createElement("img");
-  img.alt="";img.src=url;img.loading="lazy";
-  img.onerror=()=>{img.hidden=true;};
+  img.alt="";img.loading="lazy";
+  if(scene){
+    // Silhouettes transparentes réservées au décor. Ne pas laisser
+    // le pictogramme de secours visible à travers le canal alpha.
+    zone.textContent="";
+    img.onerror=()=>{if(img.parentNode===zone)zone.textContent=element?.icone||"";};
+    img.src=url.replace(/\.webp$/, "-scene.webp");
+  }else{
+    img.onerror=()=>{img.hidden=true;};
+    img.src=url;
+  }
   zone.appendChild(img);
 }
 function choisirEcranPrincipal(ecran){
@@ -835,8 +847,8 @@ function effacerCollection() {
   document.getElementById("personnalisationAccueil").textContent="";
   document.getElementById("nomLieuAccueil").textContent="Ton univers magique";
   document.getElementById("imageLieuAccueil").src=urlIllustration("lieu-clairiere");
-  illustrerElement(document.getElementById("compagnonAccueil"),{id:"compagnon-renard",icone:"🦊"});
-  illustrerElement(document.getElementById("objetAccueil"),{id:"objet-grimoire",icone:"📖"});
+  illustrerElement(document.getElementById("compagnonAccueil"),{id:"compagnon-renard",icone:"🦊"},true);
+  illustrerElement(document.getElementById("objetAccueil"),{id:"objet-grimoire",icone:"📖"},true);
   categorieCollection="compagnon";
   document.getElementById("mesCollections").replaceChildren();
   document.getElementById("messageCollection").textContent="";
@@ -859,8 +871,8 @@ function afficherProfilCollection(profil) {
     document.getElementById("imageLieuAccueil").src=urlIllustration(lieu.id);
     if(document.body)document.body.dataset.lieuMagique=lieu.id;
   }
-  illustrerElement(document.getElementById("compagnonAccueil"),compagnon);
-  illustrerElement(document.getElementById("objetAccueil"),objet);
+  illustrerElement(document.getElementById("compagnonAccueil"),compagnon,true);
+  illustrerElement(document.getElementById("objetAccueil"),objet,true);
   afficherCatalogueCollection();
 }
 
