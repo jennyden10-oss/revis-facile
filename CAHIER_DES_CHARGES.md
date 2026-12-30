@@ -76,3 +76,7 @@ Les séances de découverte, d’entraînement et d’évaluation, le choix des 
 - La préproduction affiche explicitement le schéma de banque, les niveaux, les restitutions structurées et les questions de compréhension/mise en relation. Un test réel est nécessaire pour confirmer que les choix de listes, relations, difficulté et réponses acceptées sont pédagogiquement pertinents. Le profil de l'analyse ne garantit ni l'exhaustivité de sa lecture ni la justesse de Gemini. Aucun changement de modèle ni de facturation.
 
 Les modes de séance progressifs, la persistance des résultats, les révisions ciblées et la collection de récompenses restent à développer après validation.
+
+### Robustesse des retours Gemini
+
+Sur le premier test de banque v2, Gemini a produit un JSON illisible puis une question présentée dans un tableau sans objet englobant. Le parseur accepte ces variantes structurales (objet, tableau, question unique), retire uniquement les virgules finales hors chaînes et les marques de bloc JSON, et tente au plus une relance de format. Pas de relance au-delà du budget de trois appels HTTP par lot. La validation pédagogique reste identique ; pas de nouvelle version du fichier de banque ni de modification des questions existantes.

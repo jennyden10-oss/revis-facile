@@ -204,10 +204,12 @@ function environnement() {
           }))};
           if (pannes.banque) contenuBanque=pannes.banque(contenuBanque,cibles);
         }
+        const texteGemini=banque && pannes.banqueTexte ? pannes.banqueTexte(contenuBanque) :
+          JSON.stringify(correction ? { correcte: true } : analyse ? contenuAnalyse : banque ? contenuBanque : quizGemini);
         return {
           getResponseCode: () => 200,
           getContentText: () => JSON.stringify({
-            candidates: [{ finishReason: pannes.tronquee && analyse ? "MAX_TOKENS" : "STOP", content: { parts: [{ text: JSON.stringify(correction ? { correcte: true } : analyse ? contenuAnalyse : banque ? contenuBanque : quizGemini) }] } }]
+            candidates: [{ finishReason: pannes.tronquee && analyse ? "MAX_TOKENS" : "STOP", content: { parts: [{ text: texteGemini }] } }]
           })
         };
       }
@@ -611,7 +613,7 @@ assert.equal(etatBanque().banque.nombreQuestions,0);
 assert.equal(etatBanque().banque.nombreObjectifs,4);
 assert.equal(requetes.length,avantBanque);
 // Une seule bonne question et des entrées invalides : conserver la bonne question.
-pannes.banque = (r) => ({questions:[r.questions[0], {...r.questions[0],principale:999}, {...r.questions[0]}]});
+pannes.banque = (r) => [r.questions[0], {...r.questions[0],principale:999}, {...r.questions[0]}];
 simulerPendantGemini(()=>assert.equal(lotBanque().erreur,"BANQUE_EN_COURS"));
 const premierLotBanque = lotBanque();
 simulerPendantGemini(()=>{});
@@ -633,7 +635,21 @@ pannes.banque=null;
 assert.equal(fichierBanque.getBlob().getDataAsString(),partielle);
 const diagnosticBanque=sources.fichiers.find(f=>f.getName()==="Diagnostic_Banque_Questions_v2.json"&&!f.isTrashed());
 assert(diagnosticBanque);
+// Deux réponses illisibles ne doivent ni boucler ni altérer les questions.
+let compteurFormat=requetes.length;
+pannes.banqueTexte=()=> '{"questions":[';
+assert.equal(lotBanque().erreur,"BANQUE_GEMINI_INDISPONIBLE");
+assert.equal(requetes.length,compteurFormat+2,"Une seule relance automatique de format");
+assert.equal(fichierBanque.getBlob().getDataAsString(),partielle);
+pannes.banqueTexte=null;
+// Une erreur de syntaxe suivie d'un tableau nu : les trois questions
+// manquantes sont acceptées sans recréer la première.
+compteurFormat=requetes.length;
+let demandesFormat=0;
+pannes.banqueTexte=r=>++demandesFormat===1?'{"questions":[':JSON.stringify(r.questions);
 const repriseBanque=lotBanque();
+pannes.banqueTexte=null;
+assert.equal(requetes.length,compteurFormat+2);
 assert(repriseBanque.succes && repriseBanque.banque.complete);
 assert.equal(repriseBanque.banque.nombreQuestions,4);
 assert.equal(repriseBanque.banque.essentiellesDeuxFormats,2);
@@ -737,6 +753,16 @@ const carteEloignee=new Map(eloignes.map(c=>[c.id,c]));
 const planEloigne=contexte.planQualiteBanque_(eloignes);
 assert.throws(()=>contexte.convertirQuestionBanque_({principale:6},lotEloigne,carteEloignee,planEloigne,0),/simple appui/);
 console.log("OK — liste complète, réponse dévoilée, correction partielle, difficulté réelle et compréhension contrôlées");
+// Les réparations sont exclusivement syntaxiques : pas de modification des
+// virgules situées à l'intérieur des questions, ni de reconstruction de texte.
+const lireJson=texte=>JSON.parse(JSON.stringify(contexte.lireLotBanque_(texte)));
+const fictive={principale:1,question:'Le texte contient ,} et ,] ainsi qu’un "guillemet".'};
+assert.deepEqual(lireJson(JSON.stringify([fictive])),{questions:[fictive]});
+assert.deepEqual(lireJson(JSON.stringify(fictive)),{questions:[fictive]});
+assert.deepEqual(lireJson('```json\n{"questions":['+JSON.stringify(fictive)+',],}\n```'),{questions:[fictive]});
+assert.throws(()=>lireJson('{"questions":[{"principale":1,"question":"incomplet'));
+assert.throws(()=>lireJson('{"autre":"pas un questionnaire"}'));
+console.log("OK — tableau nu, objet unique, virgules finales et relance JSON bornée");
 
 
 console.log("OK — analyse enrichie, validation de couverture, réanalyse isolée et reprise");

@@ -90,3 +90,7 @@ La banque est distincte des quiz. Les modes de révision ne l’utilisent pas en
 5. Télécharger la banque v2 pour vérifier la qualité réelle des consignes, des listes et réponses complètes, des relations entre faits, de la difficulté et des distracteurs. Le nombre de questions seul ne suffit pas.
 
 Les tests locaux utilisent des données fictives. Ils vérifient le maintien de la v1, les reprises, la couverture et les rejets structurels, pas une validation réelle de la pédagogie de Gemini. Les tests de préproduction se lancent après génération de l'archive (`python preproduction/preparer.py`) et extraction de `application.html` dans un emplacement temporaire : `TEST_PREPRODUCTION_HTML=/chemin/application.html node kit-test/tests-lots.cjs` (et `TEST_SERVEUR_KIT=1` pour la variante serveur TEST).
+
+### Robustesse du format Gemini
+
+Après les essais sur les volcans, le format de réponse accepte l'objet `{"questions":[...]}`, un tableau de questions ou une question unique. Les virgules finales hors des chaînes et les blocs JSON entourés de marques de code sont normalisés sans inventer ni compléter de contenu. Si le JSON demeure illisible, une seule relance de format est tentée dans la limite de trois appels HTTP par lot. Toutes les questions restent soumises aux mêmes contrôles et les lots déjà enregistrés restent intacts. Cette correction ne change ni le schéma v2, ni le nom des banques, ni la préproduction. Reprendre directement la banque incomplète après déploiement du nouveau `Code.gs`.

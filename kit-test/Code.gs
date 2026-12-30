@@ -888,6 +888,51 @@ function choisirLotBanque_(connaissances,questions) {
   }
   return lot;
 }
+// Gemini renvoie parfois un tableau nu, voire une seule question lorsque
+// le dernier lot ne contient qu'un objectif. La validation pédagogique reste
+// strictement la même, quel que soit cet emballage.
+function normaliserLotBanque_(valeur) {
+  if (Array.isArray(valeur)) return { questions: valeur };
+  if (Array.isArray(valeur?.questions)) return { questions: valeur.questions };
+  if (valeur && typeof valeur==="object" && Number.isInteger(valeur.principale) && typeof valeur.question==="string")
+    return { questions: [valeur] };
+  throw new Error("Gemini n'a pas renvoyé un objet ou une liste de questions");
+}
+function retirerVirgulesFinalesJson_(texte) {
+  // Seule réparation autorisée : une virgule surnuméraire avant } ou ],
+  // hors des chaînes. Aucun contenu de question ou de réponse n'est reconstruit.
+  let resultat="", chaine=false, echappement=false;
+  for (let i=0;i<texte.length;i++) {
+    const c=texte[i];
+    if (chaine) {
+      resultat+=c;
+      if (echappement) echappement=false;
+      else if(c==="\\") echappement=true;
+      else if(c==='"') chaine=false;
+    } else if(c==='"') { chaine=true;resultat+=c; }
+    else if(c===",") {
+      let j=i+1;
+      while(j<texte.length && /\s/.test(texte[j]))j++;
+      if(texte[j]!=="}" && texte[j]!=="]")resultat+=c;
+    } else resultat+=c;
+  }
+  return resultat;
+}
+function lireLotBanque_(texte) {
+  if (typeof texte!=="string" || !texte.trim() || texte.length>300000) throw new Error("Réponse Gemini vide ou trop longue");
+  texte=texte.trim();
+  const bloc=texte.match(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i);
+  if(bloc)texte=bloc[1];
+  let valeur;
+  try { valeur=JSON.parse(texte); }
+  catch(e) {
+    // Réessayer le parseur uniquement après suppression d'une virgule finale.
+    const corrige=retirerVirgulesFinalesJson_(texte);
+    if(corrige===texte)throw e;
+    valeur=JSON.parse(corrige);
+  }
+  return normaliserLotBanque_(valeur);
+}
 function demanderQuestionsBanque_(lot, deja) {
   const cle = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
   if (!cle) throw erreurLot_("GEMINI_NON_CONFIGURE");
@@ -914,19 +959,38 @@ Retourne uniquement {"questions":[{"principale":1,"liees":[1],"type":"qcm","dema
 CIBLES_JSON:
 ${JSON.stringify(cibles)}`;
   const url = "https://generativelanguage.googleapis.com/v1beta/models/" + MODELE + ":generateContent";
-  const requete = { contents:[{parts:[{text:consigne}]}], generationConfig:{responseMimeType:"application/json",maxOutputTokens:8192,temperature:0.25} };
-  let r;
+  let repriseFormat=false;
+  // Au maximum trois requêtes HTTP au total pour le lot, dont au plus une
+  // relance pour un JSON invalide. Les quotas restent bornés comme auparavant.
   for (let essai=1;essai<=3;essai++) {
-    r = UrlFetchApp.fetch(url,{method:"post",contentType:"application/json",headers:{"x-goog-api-key":cle},payload:JSON.stringify(requete),muteHttpExceptions:true});
-    if (r.getResponseCode()===200 || ![429,500,502,503,504].includes(r.getResponseCode())) break;
-    if (essai<3) Utilities.sleep(5000*essai);
+    const rappel=repriseFormat ? "FORMAT IMPÉRATIF : la réponse précédente était illisible. Retourne un unique objet JSON complet {\"questions\":[...]}, avec guillemets doubles, sans commentaire ni virgule finale. Réponses concises.\n" : "";
+    const requete = { contents:[{parts:[{text:rappel+consigne}]}], generationConfig:{responseMimeType:"application/json",maxOutputTokens:8192,temperature:repriseFormat?0.1:0.25} };
+    const r=UrlFetchApp.fetch(url,{method:"post",contentType:"application/json",headers:{"x-goog-api-key":cle},payload:JSON.stringify(requete),muteHttpExceptions:true});
+    const statut=r.getResponseCode();
+    if(statut!==200) {
+      if(essai<3 && [429,500,502,503,504].includes(statut)) { Utilities.sleep(5000*essai);continue; }
+      throw new Error("Gemini HTTP "+statut);
+    }
+    let candidat;
+    try { candidat=JSON.parse(r.getContentText()).candidates?.[0]; }
+    catch(e) {
+      if(repriseFormat || essai===3)throw e;
+      repriseFormat=true;
+      continue;
+    }
+    if(candidat?.finishReason && !["STOP","MAX_TOKENS"].includes(candidat.finishReason)) throw new Error("Lot interrompu : "+candidat.finishReason);
+    try {
+      if(!candidat || candidat.finishReason==="MAX_TOKENS")throw new Error("Lot de questions incomplet");
+      const texte=(candidat.content?.parts||[]).map(p=>p.text||"").join("");
+      return lireLotBanque_(texte);
+    } catch(e) {
+      if(repriseFormat || essai===3)throw e;
+      repriseFormat=true;
+      // Le lot n'a encore rien écrit ; une seule nouvelle réponse complète
+      // est autorisée. Les questions déjà enregistrées ne sont pas redemandées.
+    }
   }
-  const statut=r.getResponseCode();
-  if (statut!==200) throw new Error("Gemini HTTP "+statut);
-  const candidat=JSON.parse(r.getContentText()).candidates?.[0];
-  if (!candidat || (candidat.finishReason && candidat.finishReason!=="STOP")) throw new Error("Lot de questions incomplet");
-  const texte=(candidat.content?.parts||[]).map(p=>p.text||"").join("");
-  return JSON.parse(texte);
+  throw new Error("Gemini n'a pas renvoyé le lot");
 }
 function appliquerEquilibreQcm_(q, numeroQcm) {
   if (q.type !== "qcm") return;
@@ -969,7 +1033,7 @@ function convertirQuestionBanque_(brut, lot, cibles, plan, numeroQcm) {
   return q;
 }
 function integrerLotBanque_(banque, connaissances, lot, brut) {
-  const questions=Array.isArray(brut?.questions)?brut.questions:[];
+  const questions=normaliserLotBanque_(brut).questions;
   const cibles=new Map(connaissances.filter(c=>c.supportVisuel!=="necessaire").map(c=>[c.id,c]));
   const restants=new Map(lot.map(o=>[o.c.id,new Set(o.restants)]));
   const plan=planQualiteBanque_(connaissances);
