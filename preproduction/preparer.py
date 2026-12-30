@@ -30,7 +30,7 @@ def remplacer_unique(texte, ancien, nouveau):
 
 panneau = re.search(r'<details class="carte" id="diagnosticAnalyse">[\s\S]*?</details>', kit).group()
 panneau = panneau.replace('id="diagnosticAnalyse">', 'id="diagnosticAnalyse" hidden>')
-ancre = '<script>\nconst ADRESSE_APPS_SCRIPT'
+ancre = '</div>\n\n<section class="carte" id="choixModeRevision" hidden>'
 interface = remplacer_unique(interface, ancre, panneau + '\n\n' + ancre)
 interface = remplacer_unique(interface, '["listeQuiz", "reponsesQuiz", "correctionQuiz"]',
     '["listeQuiz", "reponsesQuiz", "correctionQuiz", "listeCoursAnalyse"]')

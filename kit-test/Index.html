@@ -43,6 +43,21 @@
       margin: 30px auto;
       box-shadow: 0 3px 12px #ddd;
     }
+
+    .bouton-cours-revision, .bouton-mode-revision {
+      display: block; width: 100%; text-align: left; padding: 14px;
+      border-radius: 12px; margin: 10px 0; border: 1px solid #b9d8d5;
+      background: #e8f7f5; color: #155e63; font-size: 16px; cursor: pointer;
+    }
+    .bouton-mode-revision { font-size: 18px; font-weight: bold; }
+    .bouton-mode-revision span { display: block; font-size: 14px; font-weight: normal; margin-top: 6px; }
+    .bouton-cours-revision:disabled, .bouton-mode-revision:disabled {
+      background: #f0f3f5; color: #68758b; border-color: #ddd; cursor: default;
+    }
+    .retour-revision { color: #155e63; background: transparent; padding: 10px; border: 0; cursor: pointer; }
+    .statut-revision { color: #68758b; font-size: 14px; }
+    #reponseEcriteQuiz { box-sizing: border-box; font: inherit; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
@@ -63,6 +78,12 @@
     Se déconnecter
   </button>
   <p id="messageSession" role="status"></p>
+<div id="accueilRevision">
+<section class="carte">
+  <h2>📘 Mes cours à réviser</h2>
+  <button type="button" id="actualiserCoursRevision" onclick="afficherCoursRevision()">Afficher mes cours</button>
+  <div id="listeCoursRevision" aria-live="polite"></div>
+</section>
 
 <div class="carte">
   <h2>📚 Ouvrir un questionnaire</h2>
@@ -121,6 +142,24 @@
   <p id="messageAnalyse" role="status"></p>
 </details>
 
+</div>
+
+<section class="carte" id="choixModeRevision" hidden>
+  <button type="button" class="retour-revision" onclick="retourAccueilRevision()">← Mes cours</button>
+  <h2 id="titreCoursRevision"></h2>
+  <h3>Comment veux-tu réviser ?</h3>
+  <button type="button" class="bouton-mode-revision" id="modeDecouverte" onclick="lancerSeance('decouverte')">
+    🌱 Découverte <span>Reconnais les notions essentielles.</span>
+  </button>
+  <button type="button" class="bouton-mode-revision" id="modeEntrainement" onclick="lancerSeance('entrainement')">
+    💪 Entraînement <span>Des choix aux réponses écrites, avec des reprises si besoin.</span>
+  </button>
+  <button type="button" class="bouton-mode-revision" id="modeEvaluation" onclick="lancerSeance('evaluation')">
+    🎯 Avant l’évaluation <span>Restitue, explique et vérifie tes connaissances sans le cours.</span>
+  </button>
+  <p id="messageModeRevision" role="status"></p>
+</section>
+
 <script>
 const CLE_SESSION = "revisFacileTestConnexion:" + location.pathname;
 let session = null;
@@ -143,6 +182,14 @@ function sessionAuBonFormat(valeur) {
 function terminerSession(message = "", effacerStockage = true) {
   clearTimeout(minuterieExpiration);
   session = null;
+  ++numeroListeRevision;
+  seriesPrecedentes.clear();
+  retourAccueilRevision();
+  document.getElementById("listeCoursRevision").replaceChildren();
+  document.getElementById("detailResultatQuiz").replaceChildren();
+  for (const id of ["modeQuiz", "consigneQuestionQuiz", "titreCoursRevision", "messageModeRevision"]) {
+    document.getElementById(id).textContent = "";
+  }
   try {
     if (effacerStockage) localStorage.removeItem(CLE_SESSION);
   } catch {
@@ -184,6 +231,7 @@ function ouvrirSession(valeur) {
   document.getElementById("espaceRevision").hidden = false;
   surveillerExpiration();
   if (!session) return;
+  retourAccueilRevision();
   restaurerLot();
   return afficherListeQuiz();
 }
@@ -289,11 +337,8 @@ async function ouvrirQuestionnaire(id) {
 
     if (donnees.succes && donnees.quiz) {
       message.textContent = "Questionnaire chargé : " + donnees.quiz.titre;
-      window.quizEnCours = donnees.quiz;
-      window.idSessionQuiz = id;
-      positionQuiz = 0;
-      scoreQuiz = 0;
-      afficherQuestionQuiz();
+      coursRevisionChoisi = null;
+      demarrerQuiz(donnees.quiz, id);
     } else {
       message.textContent = MESSAGES_LOT[donnees.erreur] || "Accès refusé ou questionnaire introuvable.";
     }
@@ -306,9 +351,12 @@ async function ouvrirQuestionnaire(id) {
 </script>
 
 <div class="carte" id="zoneQuiz" hidden>
+  <button type="button" id="retourQuiz" class="retour-revision" onclick="retourDepuisQuiz()">← Retour</button>
+  <p id="modeQuiz" class="statut-revision"></p>
   <div id="contenuQuiz">
     <h2 id="titreQuiz"></h2>
     <p id="progressionQuiz"></p>
+    <p id="consigneQuestionQuiz" class="statut-revision"></p>
     <h3 id="questionQuiz"></h3>
 
     <div id="reponsesQuiz"></div>
@@ -320,8 +368,9 @@ async function ouvrirQuestionnaire(id) {
   </div>
 
   <div id="resultatQuiz" aria-live="polite" hidden>
-    <h2>🎉 Entraînement terminé !</h2>
+    <h2>🎉 Séance terminée !</h2>
     <p id="scoreFinalQuiz"></p>
+    <div id="detailResultatQuiz"></div>
   </div>
 </div>
 
@@ -330,6 +379,162 @@ let positionQuiz = 0;
 let scoreQuiz = 0;
 let choixQuiz = [];
 let reponseValidee = false;
+
+const LIBELLES_MODES = {
+  decouverte: "Découverte", entrainement: "Entraînement", evaluation: "Avant l’évaluation"
+};
+const BOUTONS_MODES = {decouverte:"modeDecouverte",entrainement:"modeEntrainement",evaluation:"modeEvaluation"};
+let coursRevisionChoisi = null;
+let numeroListeRevision = 0;
+const seriesPrecedentes = new Map();
+let nombreQuestionsInitiales = 0;
+let reprisesReussies = 0;
+let reprisesAjoutees = 0;
+
+function retourAccueilRevision() {
+  ++ouvertureQuiz;
+  coursRevisionChoisi = null;
+  window.quizEnCours = null;
+  window.idSessionQuiz = null;
+  document.getElementById("accueilRevision").hidden = false;
+  document.getElementById("choixModeRevision").hidden = true;
+  document.getElementById("zoneQuiz").hidden = true;
+  if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+}
+
+async function afficherCoursRevision() {
+  const courante = session, demande = ++numeroListeRevision;
+  if (!courante) return;
+  const zone = document.getElementById("listeCoursRevision");
+  zone.textContent = "Recherche des cours…";
+  try {
+    const resultat = await appelerLot("listerCoursAnalyse", {});
+    if (!resultat || session !== courante || demande !== numeroListeRevision) return;
+    if (!Array.isArray(resultat.cours)) throw new Error("Liste indisponible.");
+    zone.replaceChildren();
+    if (!resultat.cours.length) zone.textContent = "Aucun cours archivé.";
+    for (const cours of [...resultat.cours].sort((a,b) => a.titre.localeCompare(b.titre, "fr"))) {
+      const ligne = document.createElement("div");
+      ligne.dataset.coursId = cours.id;
+      const bouton = document.createElement("button");
+      bouton.type = "button";
+      bouton.className = "bouton-cours-revision";
+      bouton.textContent = cours.titre;
+      bouton.disabled = !cours.banquePrete;
+      bouton.onclick = () => afficherChoixModes(cours);
+      ligne.appendChild(bouton);
+      if (!cours.banquePrete) {
+        const statut = document.createElement("p");
+        statut.className = "statut-revision";
+        statut.textContent = "Banque de questions à préparer.";
+        ligne.appendChild(statut);
+      }
+      zone.appendChild(ligne);
+    }
+  } catch (erreur) {
+    if (session === courante && demande === numeroListeRevision) zone.textContent = erreur.message;
+  }
+}
+
+function afficherChoixModes(cours) {
+  if (!session || !cours?.banquePrete) return;
+  ++ouvertureQuiz;
+  coursRevisionChoisi = cours;
+  window.quizEnCours = null;
+  window.idSessionQuiz = null;
+  document.getElementById("accueilRevision").hidden = true;
+  document.getElementById("zoneQuiz").hidden = true;
+  document.getElementById("choixModeRevision").hidden = false;
+  document.getElementById("titreCoursRevision").textContent = cours.titre;
+  document.getElementById("messageModeRevision").textContent = "";
+  Object.values(BOUTONS_MODES).forEach(id => document.getElementById(id).disabled = false);
+  if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+}
+
+async function lancerSeance(mode) {
+  const cours = coursRevisionChoisi, courante = session;
+  const bouton = document.getElementById(BOUTONS_MODES[mode]);
+  if (!cours || !courante || !bouton || bouton.disabled) return;
+  const demande = ++ouvertureQuiz;
+  const message = document.getElementById("messageModeRevision");
+  const cle = cours.id + ":" + mode;
+  Object.values(BOUTONS_MODES).forEach(id => document.getElementById(id).disabled = true);
+  message.textContent = "Préparation de ta séance…";
+  try {
+    const r = await appelerLot("preparerSeance", {
+      coursId: cours.id, mode, precedents: seriesPrecedentes.get(cle) || []
+    });
+    if (!r || session !== courante || demande !== ouvertureQuiz) return;
+    if (r.quiz?.mode !== mode || r.quiz.coursId !== cours.id || !Array.isArray(r.quiz.questions) || !r.quiz.questions.length) {
+      throw new Error("Cette séance est indisponible. Vérifie que le serveur est à jour.");
+    }
+    seriesPrecedentes.set(cle, r.quiz.questions.map(q => q.id));
+    message.textContent = "";
+    demarrerQuiz(r.quiz, null);
+  } catch (erreur) {
+    if (session === courante && demande === ouvertureQuiz) message.textContent = erreur.message;
+  } finally {
+    if (session === courante && demande === ouvertureQuiz) {
+      Object.values(BOUTONS_MODES).forEach(id => document.getElementById(id).disabled = false);
+    }
+  }
+}
+
+function demarrerQuiz(quiz, id) {
+  window.quizEnCours = quiz;
+  window.idSessionQuiz = id;
+  positionQuiz = 0;
+  scoreQuiz = 0;
+  nombreQuestionsInitiales = quiz.questions.length;
+  reprisesAjoutees = 0;
+  reprisesReussies = 0;
+  afficherQuestionQuiz();
+}
+
+function retourDepuisQuiz() {
+  const cours = coursRevisionChoisi;
+  if (window.quizEnCours?.mode && cours) afficherChoixModes(cours);
+  else retourAccueilRevision();
+}
+
+function ajouterRepriseQuiz(quiz, q) {
+  if (quiz.mode !== "entrainement" || positionQuiz >= nombreQuestionsInitiales ||
+      reprisesAjoutees >= Math.min(3, nombreQuestionsInitiales)) return false;
+  const variante = quiz.reprises?.find(r => r.questionId === q.id)?.variante;
+  if (!variante || quiz.questions.some(v => v.id === variante.id)) return false;
+  quiz.questions.push(variante);
+  reprisesAjoutees++;
+  return true;
+}
+
+function afficherResultatQuiz(quiz) {
+  document.getElementById("scoreFinalQuiz").textContent = scoreQuiz + " / " + nombreQuestionsInitiales;
+  const detail = document.getElementById("detailResultatQuiz");
+  detail.replaceChildren();
+  if (quiz.mode) {
+    const couverture = document.createElement("p");
+    couverture.textContent = "Connaissances essentielles abordées : " + quiz.couverture.essentielles +
+      " / " + quiz.couverture.essentiellesTextuelles + " connaissances interrogeables sans document.";
+    detail.appendChild(couverture);
+    if (reprisesAjoutees) {
+      const reprise = document.createElement("p");
+      reprise.textContent = "Questions de reprise réussies : " + reprisesReussies + " / " + reprisesAjoutees + ".";
+      detail.appendChild(reprise);
+    }
+    const note = document.createElement("p");
+    note.className = "statut-revision";
+    note.textContent = "Résultat de cette séance seulement, non sauvegardé pour l’instant.";
+    detail.appendChild(note);
+    if (quiz.mode === "evaluation" && quiz.couverture.essentielles < quiz.couverture.essentiellesTextuelles) {
+      const limite = document.createElement("p");
+      limite.textContent = "Cette série n’interroge pas tout le cours. Fais une autre série pour poursuivre tes révisions.";
+      detail.appendChild(limite);
+    }
+  }
+  document.getElementById("contenuQuiz").hidden = true;
+  document.getElementById("resultatQuiz").hidden = false;
+}
+
 
 
 function texteNormalise(texte) {
@@ -352,13 +557,22 @@ function afficherQuestionQuiz() {
   choixQuiz = [];
   reponseValidee = false;
 
+  document.getElementById("accueilRevision").hidden = true;
+  document.getElementById("choixModeRevision").hidden = true;
   document.getElementById("zoneQuiz").hidden = false;
+  if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+  document.getElementById("modeQuiz").textContent = quiz.mode ? LIBELLES_MODES[quiz.mode] : "";
   document.getElementById("contenuQuiz").hidden = false;
   document.getElementById("resultatQuiz").hidden = true;
   document.getElementById("titreQuiz").textContent = quiz.titre;
   document.getElementById("progressionQuiz").textContent =
-    "Question " + (positionQuiz + 1) +
-    " sur " + quiz.questions.length;
+    positionQuiz < nombreQuestionsInitiales
+      ? "Question " + (positionQuiz + 1) + " sur " + nombreQuestionsInitiales
+      : "Reprise " + (positionQuiz - nombreQuestionsInitiales + 1) + " sur " + reprisesAjoutees;
+  document.getElementById("consigneQuestionQuiz").textContent = {
+    qcm: "Choisis une réponse.", multiple: "Choisis toutes les bonnes réponses.", vrai_faux: "Vrai ou faux ?",
+    trou: "Complète.", court: "Écris ta réponse."
+  }[q.type] || "";
   document.getElementById("questionQuiz").textContent = q.question;
 
   const zone = document.getElementById("reponsesQuiz");
@@ -398,8 +612,11 @@ function afficherQuestionQuiz() {
       zone.appendChild(bouton);
     });
   } else {
-    const champ = document.createElement("input");
-    champ.type = "text";
+    const longue = quiz.mode && q.type === "court" && q.elementsAttendus.length > 1;
+    const champ = document.createElement(longue ? "textarea" : "input");
+    if (longue) champ.rows = 3;
+    else champ.type = "text";
+    champ.maxLength = quiz.mode ? 600 : 300;
     champ.id = "reponseEcriteQuiz";
     champ.placeholder = "Ta réponse…";
     champ.style.width = "100%";
@@ -426,94 +643,99 @@ async function verifierAvecGeminiQuiz(reponseEleve) {
 
 async function actionQuiz() {
   const quiz = window.quizEnCours;
+  if (!quiz) return;
   const q = quiz.questions[positionQuiz];
+  if (!q) return;
 
   if (reponseValidee) {
     positionQuiz++;
-
-    if (positionQuiz >= quiz.questions.length) {
-      document.getElementById("scoreFinalQuiz").textContent =
-        scoreQuiz + " / " + quiz.questions.length;
-      document.getElementById("contenuQuiz").hidden = true;
-      document.getElementById("resultatQuiz").hidden = false;
-    } else {
-      afficherQuestionQuiz();
-    }
+    if (positionQuiz >= quiz.questions.length) afficherResultatQuiz(quiz);
+    else afficherQuestionQuiz();
     return;
   }
 
-  let juste = false;
-  let attendu = "";
-
-  if (["qcm", "multiple", "vrai_faux"].includes(q.type)) {
+  let juste = false, partielle = false, attendu = "";
+  const bouton = document.getElementById("boutonQuiz");
+  if (bouton.disabled) return;
+  const guidee = ["qcm", "multiple", "vrai_faux"].includes(q.type);
+  if (guidee) {
     if (!choixQuiz.length) return;
-
-    juste = choixQuiz.length === q.correctes.length &&
-      q.correctes.every(n => choixQuiz.includes(n));
-
+    juste = choixQuiz.length === q.correctes.length && q.correctes.every(n => choixQuiz.includes(n));
     attendu = q.correctes.map(n => q.choix[n]).join(", ");
   } else {
     const champ = document.getElementById("reponseEcriteQuiz");
-    if (!champ.value.trim()) return;
-
-
-juste = q.reponsesAcceptees.some(
-  r => texteNormalise(r) === texteNormalise(champ.value)
-);
-
-attendu = q.reponsesAcceptees[0];
-
-if (!juste) {
-  const bouton = document.getElementById("boutonQuiz");
-  const ancienTexte = bouton.textContent;
-
-  bouton.disabled = true;
-  bouton.textContent = "Vérification en cours…";
-
-  try {
-    juste = await verifierAvecGeminiQuiz(champ.value);
-    if (juste === null || window.quizEnCours !== quiz) return;
-  } catch (erreur) {
-    if (window.quizEnCours === quiz) {
-      document.getElementById("correctionQuiz").textContent =
-        erreur.message + " Ta réponse n’est pas comptée comme fausse.";
+    const reponse = champ.value.trim();
+    if (!reponse) return;
+    attendu = quiz.mode && q.elementsAttendus.length > 1
+      ? q.elementsAttendus.map(e => e.attendu).join(" ; ") : q.reponsesAcceptees[0];
+    // Les anciens questionnaires gardent leur correction précédente.
+    const normaliserPrecis = t => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .trim().toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ");
+    juste = quiz.mode
+      ? q.elementsAttendus.length === 1 && q.reponsesAcceptees.some(r => normaliserPrecis(r) === normaliserPrecis(reponse))
+      : q.reponsesAcceptees.some(r => texteNormalise(r) === texteNormalise(reponse));
+    if (!juste) {
+      const ancienTexte = bouton.textContent;
+      bouton.disabled = true;
+      champ.disabled = true;
+      bouton.textContent = "Vérification en cours…";
+      try {
+        if (quiz.mode) {
+          const resultat = await appelerLot("corrigerReponseSeance", {
+            coursId: quiz.coursId, empreinteAnalyse: quiz.empreinteAnalyse, questionId: q.id, reponse
+          });
+          if (!resultat || window.quizEnCours !== quiz) return;
+          if (typeof resultat.correcte !== "boolean" || typeof resultat.partielle !== "boolean") {
+            throw new Error("Vérification indisponible. Appuie sur Vérifier pour réessayer.");
+          }
+          juste = resultat.correcte;
+          partielle = resultat.partielle;
+        } else {
+          juste = await verifierAvecGeminiQuiz(reponse);
+          if (juste === null || window.quizEnCours !== quiz) return;
+        }
+      } catch (erreur) {
+        if (window.quizEnCours === quiz) {
+          document.getElementById("correctionQuiz").textContent =
+            erreur.message + " Ta réponse n’est pas comptée comme fausse.";
+        }
+        return;
+      } finally {
+        if (window.quizEnCours === quiz) {
+          bouton.disabled = false;
+          champ.disabled = false;
+          bouton.textContent = ancienTexte;
+        }
+      }
     }
-    return;
-  } finally {
-    if (window.quizEnCours === quiz) {
-      bouton.disabled = false;
-      bouton.textContent = ancienTexte;
-    }
-  }
-}
-
-champ.disabled = true;
-
+    champ.disabled = true;
   }
 
   reponseValidee = true;
-  if (juste) scoreQuiz++;
-
+  if (juste) {
+    if (positionQuiz < nombreQuestionsInitiales) scoreQuiz++;
+    else reprisesReussies++;
+  }
+  const reprise = !juste && ajouterRepriseQuiz(quiz, q);
   const correction = document.getElementById("correctionQuiz");
   correction.replaceChildren();
   const titre = document.createElement("p");
-  titre.textContent = juste
-    ? "✓ Bonne réponse !" : "✗ Pas tout à fait.";
+  titre.textContent = juste ? "✓ Bonne réponse !" : partielle ? "Tu as une partie de la réponse !" : "✗ Pas tout à fait.";
   correction.appendChild(titre);
-
   if (!juste) {
     const p = document.createElement("p");
-    p.textContent = "Bonne réponse : " + attendu;
+    p.textContent = "Réponse attendue : " + attendu;
     correction.appendChild(p);
   }
-
   const explication = document.createElement("p");
   explication.textContent = q.explication;
   correction.appendChild(explication);
-
-  document.getElementById("boutonQuiz").textContent =
-    positionQuiz + 1 === quiz.questions.length
-      ? "Voir mon résultat" : "Continuer";
+  if (reprise) {
+    const p = document.createElement("p");
+    p.textContent = "Tu retrouveras cette connaissance dans une autre question à la fin.";
+    correction.appendChild(p);
+  }
+  bouton.textContent = positionQuiz + 1 === quiz.questions.length ? "Voir mon résultat" : "Continuer";
 }
 </script>
 
@@ -633,6 +855,11 @@ async function preparerImage(fichier) {
 }
 
 const MESSAGES_LOT = {
+  BANQUE_NON_PRETE: "La banque de questions de ce cours n’est pas encore prête.",
+  MODE_REVISION_INVALIDE: "Ce mode de révision est indisponible.",
+  REPONSE_SEANCE_INVALIDE: "Cette réponse ne peut pas être vérifiée. Vérifie la longueur (600 caractères maximum).",
+  SEANCE_MODIFIEE: "Le cours a été actualisé. Reviens à la liste et démarre une nouvelle séance.",
+  LIMITE_CORRECTIONS: "La limite de corrections par IA est atteinte. Réessaie plus tard.",
   NOMBRE_PHOTOS: "Choisis entre 1 et 8 photos.",
   LOT_INVALIDE: "Ce cours ne peut plus être repris. Commence un autre cours.",
   LOT_INCOMPLET: "Il manque des photos. Sélectionne à nouveau les mêmes fichiers dans le même ordre.",
@@ -672,7 +899,7 @@ async function appelerAvecDelai(action, parametres) {
     : action === "supprimerQuiz" ? "Mettre à la corbeille" : "Réessayer";
   const consigne = action === "chargerQuiz"
     ? " Vérifie ta connexion, puis appuie de nouveau sur le questionnaire."
-    : action === "verifierReponse"
+    : (action === "verifierReponse" || action === "corrigerReponseSeance")
       ? " Vérifie ta connexion, puis appuie de nouveau sur Vérifier."
       : " Vérifie ta connexion, puis appuie sur " + commande + ".";
   const messageHorsLigne = "Connexion Internet interrompue." + consigne;

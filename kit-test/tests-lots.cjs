@@ -102,6 +102,8 @@ function environnement() {
   const archives = dossier("archives");
   let verrouille = false;
   const requetes = [];
+  const corrections = [];
+  const cache = new Map();
   const quizGemini = {
     titre: "Fractions",
     questions: [{
@@ -159,7 +161,7 @@ function environnement() {
       formatDate: () => "heure-fictive",
       sleep() {}
     },
-    CacheService: { getScriptCache: () => ({ get: () => null, put() {} }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache.get(k) || null, put(k, v) { cache.set(k, v); }, remove(k) { cache.delete(k); } }) },
     ContentService: {
       createTextOutput: contenu => ({ setMimeType() { return this; }, getContent: () => contenu }),
       MimeType: { JSON: "json" }
@@ -177,7 +179,7 @@ function environnement() {
         if (!correction) {
           requetes.push(requete);
           pendantGemini();
-        }
+        } else corrections.push(requete);
         if (pannes.gemini) throw new Error("Gemini indisponible");
         if (analyse && pannes.photoEnErreur === Number(photo[1])) throw new Error("Échec d'une page");
         let contenuAnalyse = analyse ? analyseGemini(Number(photo[1])) : null;
@@ -205,7 +207,8 @@ function environnement() {
           if (pannes.banque) contenuBanque=pannes.banque(contenuBanque,cibles);
         }
         const texteGemini=banque && pannes.banqueTexte ? pannes.banqueTexte(contenuBanque) :
-          JSON.stringify(correction ? { correcte: true } : analyse ? contenuAnalyse : banque ? contenuBanque : quizGemini);
+          JSON.stringify(correction ? (requete.contents[0].parts[0].text.includes("Éléments attendus :")
+            ? (pannes.correctionStructuree || { correcte: true, partielle: false }) : { correcte: true }) : analyse ? contenuAnalyse : banque ? contenuBanque : quizGemini);
         return {
           getResponseCode: () => 200,
           getContentText: () => JSON.stringify({
@@ -221,12 +224,12 @@ function environnement() {
     ? JSON.parse(JSON.stringify(contexte.appelerTest(action, donnees)))
     : JSON.parse(contexte.doPost({ postData: { contents: JSON.stringify({ ...donnees, action }) } }).getContent());
   return {
-    appeler, dossiers, entree, quiz, archives, pannes, requetes, props, contexte,
+    appeler, dossiers, entree, quiz, archives, pannes, requetes, corrections, cache, props, contexte,
     simulerPendantGemini: callback => { pendantGemini = callback; }
   };
 }
 
-const { appeler, dossiers, entree, quiz, archives, pannes, requetes, props, contexte, simulerPendantGemini } = environnement();
+const { appeler, dossiers, entree, quiz, archives, pannes, requetes, corrections, cache, props, contexte, simulerPendantGemini } = environnement();
 const connexion = () => appeler("connexion", { codeAcces: "code fictif" }).jeton;
 const jeton = connexion();
 const autreJeton = connexion();
@@ -622,6 +625,7 @@ assert(premierLotBanque.succes);
 assert.equal(premierLotBanque.banque.nombreQuestions,1);
 assert.equal(premierLotBanque.banque.questionsRejetees,2);
 assert.equal(premierLotBanque.banque.objectifsRestants,3);
+assert.equal(appeler("preparerSeance",{jeton,coursId:cours.id,mode:"decouverte"}).erreur,"BANQUE_NON_PRETE");
 const fichierBanque=sources.fichiers.find(f=>f.getName()===premierLotBanque.banque.fichierNom);
 assert(fichierBanque);
 assert(fichierBanque.getName().endsWith("_v2.json"));
@@ -764,6 +768,94 @@ assert.throws(()=>lireJson('{"questions":[{"principale":1,"question":"incomplet'
 assert.throws(()=>lireJson('{"autre":"pas un questionnaire"}'));
 console.log("OK — tableau nu, objet unique, virgules finales et relance JSON bornée");
 
+// Étape 4 : séries non persistées, sélection sans IA et correction structurée.
+const seance = (coursId, mode, precedents = [], token = jeton) =>
+  appeler("preparerSeance", { jeton: token, coursId, mode, precedents });
+assert.equal(seance(cours.id, "entrainement", [], "invalide").erreur, "SESSION_INVALIDE");
+assert.equal(seance(cours.id, "inconnu").erreur, "MODE_REVISION_INVALIDE");
+assert.equal(seance(cours.id, "entrainement", ["invalide"]).erreur, "MODE_REVISION_INVALIDE");
+assert.equal(seance(crypto.randomUUID(), "entrainement").erreur, "COURS_INTROUVABLE");
+assert(listerCours().find(c => c.id === cours.id).banquePrete);
+const avantSeances = requetes.length, avantCorrections = corrections.length;
+const banqueAvantSeances = fichierBanqueDense.getBlob().getDataAsString();
+const fichiersAvantSeances = quiz.fichiers.length;
+const estGuidee = q => ["qcm", "multiple", "vrai_faux"].includes(q.type);
+for (const mode of ["decouverte","entrainement","evaluation"]) {
+  const petite = seance(cours.id, mode);
+  assert(petite.succes);
+  assert.equal(petite.quiz.questions.length, 2, "Un petit cours ne doit pas être gonflé artificiellement");
+  if (mode === "decouverte") assert(petite.quiz.questions.every(estGuidee));
+  if (mode === "entrainement") {
+    assert(petite.quiz.questions.some(estGuidee) && petite.quiz.questions.some(q=>!estGuidee(q)));
+    assert.equal(petite.quiz.reprises.length, 2);
+  }
+  const r = seance(denseCoursId, mode);
+  assert(r.succes);
+  const qs = r.quiz.questions, ids = qs.flatMap(q=>q.connaissancesIds);
+  assert.equal(ids.length, new Set(ids).size, "Pas de redondance de connaissances dans la série initiale");
+  assert(qs.every(q => !q.connaissancesIds.includes(visuelle)));
+  assert.equal(r.quiz.couverture.connaissances, ids.length);
+  assert.equal(qs.length, {decouverte:8,entrainement:12,evaluation:20}[mode]);
+  const nbGuidees = qs.filter(estGuidee).length;
+  assert.equal(nbGuidees, {decouverte:8,entrainement:4,evaluation:4}[mode]);
+  assert(qs.slice(0, nbGuidees).every(estGuidee));
+  assert(qs.slice(nbGuidees).every(q=>!estGuidee(q)));
+  if (mode === "evaluation") assert(qs.some(q=>q.operation!=="memoriser"));
+  assert.equal(r.quiz.reprises.length > 0, mode === "entrainement");
+  for (const q of qs.filter(estGuidee)) {
+    const source = banqueDense.questions.find(v=>v.id===q.id);
+    assert.deepEqual(q.correctes.map(i=>q.choix[i]),source.correctes.map(i=>source.choix[i]));
+  }
+  const precedente = qs.map(q=>q.id);
+  const suivante = seance(denseCoursId, mode, precedente);
+  assert(suivante.succes);
+  assert(suivante.quiz.questions.some(q=>!precedente.includes(q.id)));
+}
+assert.equal(requetes.length, avantSeances, "Sélection et renouvellement sans appel Gemini");
+assert.equal(corrections.length, avantCorrections);
+assert.equal(fichierBanqueDense.getBlob().getDataAsString(), banqueAvantSeances);
+assert.equal(quiz.fichiers.length, fichiersAvantSeances, "Aucun nouveau fichier Quiz");
+
+const reponseLocale = (q, r) => JSON.parse(JSON.stringify(contexte.evaluerReponseLocaleSeance_(q,r)));
+assert.deepEqual(reponseLocale(qListe, "CRISTAL, aster et Brume"), {correcte:true,partielle:false});
+assert.deepEqual(reponseLocale(qListe, "Aster, Brume"), {correcte:false,partielle:true});
+assert.deepEqual(reponseLocale(qListe, "Aster, Aster"), {correcte:false,partielle:true});
+assert.equal(reponseLocale(qListe, "Aster, Brume, pas Cristal"), null, "Pas de validation par simple présence de mots");
+assert.equal(reponseLocale(qListe, "Aster, Brume, Cristal, Une autre ville"), null);
+const qMulti = {...qListe, question:"Qui dirige la cité et quelle est sa profession ?",
+  elementsAttendus:[{attendu:"Camille",variantes:[]},{attendu:"artisan",variantes:[]}],
+  reponsesAcceptees:["Camille","Camille, artisan"]};
+assert.deepEqual(reponseLocale(qMulti, "Camille"), {correcte:false,partielle:true});
+assert.deepEqual(reponseLocale(qMulti, "Camille, artisan"), {correcte:true,partielle:false});
+assert.equal(contexte.questionUtilisableSeance_({...qRaison,demarche:"relier",
+  question:"Explique leurs liens, le grand marché central étant situé ici.",
+  elementsAttendus:[{attendu:"Le grand marché central",variantes:[]}]}),false);
+const questionEcrite = banqueFinale.questions.find(q=>!estGuidee(q));
+const paramCorrection = {jeton,coursId:cours.id,empreinteAnalyse:banqueFinale.empreinteAnalyse,
+  questionId:questionEcrite.id,reponse:questionEcrite.reponsesAcceptees[0]};
+const corrigerSeance = p => appeler("corrigerReponseSeance",{...paramCorrection,...p});
+assert.equal(corrigerSeance({jeton:"invalide"}).erreur,"SESSION_INVALIDE");
+assert.equal(corrigerSeance({empreinteAnalyse:"autre"}).erreur,"SEANCE_MODIFIEE");
+assert.equal(corrigerSeance({questionId:"invalide"}).erreur,"REPONSE_SEANCE_INVALIDE");
+assert.equal(corrigerSeance({reponse:"x".repeat(601)}).erreur,"REPONSE_SEANCE_INVALIDE");
+assert.deepEqual(corrigerSeance(),{succes:true,correcte:true,partielle:false});
+assert.equal(corrections.length,avantCorrections);
+pannes.correctionStructuree = {correcte:false,partielle:true};
+assert.deepEqual(corrigerSeance({reponse:"formulation différente"}),{succes:true,correcte:false,partielle:true});
+assert.equal(corrections.length,avantCorrections+1);
+assert.match(corrections.at(-1).contents[0].parts[0].text,/Éléments attendus/);
+pannes.correctionStructuree = {correcte:true,partielle:true};
+assert.equal(corrigerSeance({reponse:"autre formulation"}).succes,false);
+pannes.correctionStructuree = null;
+const compteurCorrection = cache.get("corrections_heure-fictive");
+cache.set("corrections_heure-fictive","30");
+assert.equal(corrigerSeance({reponse:"formulation nouvelle"}).erreur,"LIMITE_CORRECTIONS");
+assert(corrigerSeance().correcte, "Les réponses reconnues ne consomment pas le quota IA");
+if(compteurCorrection) cache.set("corrections_heure-fictive",compteurCorrection);
+else cache.delete("corrections_heure-fictive");
+console.log("OK — découverte, entraînement, évaluation, diversité, reprise, correction partielle et quota partagé");
+
+
 
 console.log("OK — analyse enrichie, validation de couverture, réanalyse isolée et reprise");
 
@@ -783,6 +875,8 @@ async function testerInterface(kit = false, preprodPath = null) {
   let coupeSuppression = true;
   let ouvrirSansReponse = true;
   let corrigerSansReponse = true;
+  let preparerSeanceSansReponse = false;
+  let corrigerSeanceSansReponse = false;
   let dernierLot;
   let appelSuspendu;
   const envoyees = [];
@@ -805,6 +899,7 @@ async function testerInterface(kit = false, preprodPath = null) {
       set value(value) { this.v = value; if (!value) this.files = []; }
       get value() { return this.v; }
       setAttribute() {}
+      querySelectorAll(type) { return type === "button" ? this.children : []; }
       focus() {}
       set textContent(texte) { this.h = texte; this.children = []; }
       get textContent() { return this.h; }
@@ -831,7 +926,9 @@ async function testerInterface(kit = false, preprodPath = null) {
           data.action === "validerTitre" && coupeValidation ||
           data.action === "supprimerQuiz" && coupeSuppression ||
           data.action === "chargerQuiz" && ouvrirSansReponse ||
-          data.action === "verifierReponse" && corrigerSansReponse) {
+          data.action === "verifierReponse" && corrigerSansReponse ||
+          data.action === "preparerSeance" && preparerSeanceSansReponse ||
+          data.action === "corrigerReponseSeance" && corrigerSeanceSansReponse) {
         return new Promise(resolve => {
           appelSuspendu = { action: data.action, signal, terminer: () => resolve(resultat) };
         });
@@ -854,7 +951,7 @@ async function testerInterface(kit = false, preprodPath = null) {
         querySelector: () => ({ content: adresse }),
         createElement: type => {
           const element = new Element();
-          if (type === "input") champEcrit = element;
+          if (type === "input" || type === "textarea") champEcrit = element;
           return element;
         }
       },
@@ -1065,6 +1162,89 @@ async function testerInterface(kit = false, preprodPath = null) {
   await corriger();
   assert.equal(page.lire("scoreFinalQuiz").textContent, "1 / 1");
   console.log("OK — délai et reprise de la révision (" + (kit ? "kit Apps Script" : "fetch") + ")");
+  // La nouvelle navigation ne nécessite ni nouveau compte ni nouvel envoi de photos.
+  page.contexte.retourDepuisQuiz();
+  assert.equal(page.lire("accueilRevision").hidden,false);
+  await page.contexte.afficherCoursRevision();
+  const ligneCours = page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===cours.id);
+  assert(ligneCours && !ligneCours.children[0].disabled);
+  ligneCours.children[0].onclick();
+  assert.equal(page.lire("accueilRevision").hidden,true);
+  assert.equal(page.lire("choixModeRevision").hidden,false);
+  preparerSeanceSansReponse = true;
+  appelSuspendu = null;
+  const lancement = page.contexte.lancerSeance("entrainement");
+  const lancementAttente = await attendreAppel("preparerSeance");
+  expirerRequete();
+  await lancement;
+  assert.match(page.lire("messageModeRevision").textContent,/trop de temps/);
+  assert.equal(page.lire("modeEntrainement").disabled,false);
+  preparerSeanceSansReponse = false;
+  await page.contexte.lancerSeance("entrainement");
+  lancementAttente.terminer();
+  const enCours = page.contexte.quizEnCours;
+  assert.equal(enCours.mode,"entrainement");
+  assert.equal(enCours.questions.length,2);
+  assert.equal(page.lire("modeQuiz").textContent,"Entraînement");
+  assert.equal(page.lire("zoneQuiz").hidden,false);
+  assert.equal(page.lire("choixModeRevision").hidden,true);
+  assert.match(page.lire("progressionQuiz").textContent,/Question 1 sur 2/);
+
+  // Erreur guidée, puis réponse partielle : les deux variantes distinctes
+  // sont proposées à la fin, sans changer le dénominateur du score initial.
+  const mauvaise = enCours.questions[0].choix.findIndex((_,i)=>!enCours.questions[0].correctes.includes(i));
+  page.lire("reponsesQuiz").children[mauvaise].onclick();
+  await corriger();
+  assert.equal(enCours.questions.length,3);
+  assert.match(page.lire("correctionQuiz").children.at(-1).textContent,/question à la fin/);
+  await corriger();
+  assert.match(page.lire("progressionQuiz").textContent,/Question 2 sur 2/);
+  page.lire("reponseEcriteQuiz").value = "une formulation partielle";
+  pannes.correctionStructuree = {correcte:false,partielle:true};
+  corrigerSeanceSansReponse = true;
+  appelSuspendu = null;
+  const attenteCorrection = corriger();
+  const attenteSeance = await attendreAppel("corrigerReponseSeance");
+  expirerRequete();
+  await attenteCorrection;
+  assert.match(page.lire("correctionQuiz").textContent,/pas comptée comme fausse/);
+  assert.equal(page.lire("reponseEcriteQuiz").value,"une formulation partielle");
+  assert.equal(page.lire("reponseEcriteQuiz").disabled,false);
+  corrigerSeanceSansReponse = false;
+  await corriger();
+  attenteSeance.terminer();
+  pannes.correctionStructuree = null;
+  assert.equal(page.lire("correctionQuiz").children[0].textContent,"Tu as une partie de la réponse !");
+  assert.equal(enCours.questions.length,4);
+  await corriger();
+  assert.match(page.lire("progressionQuiz").textContent,/Reprise 1 sur 2/);
+  for (let i=2;i<4;i++) {
+    const q=enCours.questions[i];
+    if(estGuidee(q)) page.lire("reponsesQuiz").children[q.correctes[0]].onclick();
+    else page.lire("reponseEcriteQuiz").value=q.reponsesAcceptees[0];
+    await corriger(); await corriger();
+  }
+  assert.equal(page.lire("scoreFinalQuiz").textContent,"0 / 2");
+  assert(page.lire("detailResultatQuiz").children.some(p=>/reprise réussies : 2 \/ 2/.test(p.textContent)));
+  page.contexte.retourDepuisQuiz();
+  assert.equal(page.lire("choixModeRevision").hidden,false);
+  await page.contexte.lancerSeance("evaluation");
+  assert.equal(page.contexte.quizEnCours.mode,"evaluation");
+  page.contexte.retourDepuisQuiz();
+  await page.contexte.lancerSeance("decouverte");
+  assert(page.contexte.quizEnCours.questions.every(estGuidee));
+  page.contexte.retourDepuisQuiz();
+  // Quitter pendant une requête : une réponse tardive n'ouvre pas le quiz.
+  preparerSeanceSansReponse=true;appelSuspendu=null;
+  const lancementQuitte=page.contexte.lancerSeance("decouverte");
+  const tardive=await attendreAppel("preparerSeance");
+  page.contexte.retourAccueilRevision();
+  tardive.terminer();await lancementQuitte;
+  assert.equal(page.contexte.quizEnCours,null);
+  assert.equal(page.lire("accueilRevision").hidden,false);
+  assert.equal(page.lire("zoneQuiz").hidden,true);
+  console.log("OK — navigation des trois modes, délai, deux reprises et score non gonflé");
+
   assert.equal(stockage.size, 1, "Seule la session reste après un succès");
   console.log("OK — coupure, validation, renommage et suppression (" + (kit ? "kit Apps Script" : "fetch") + ")");
 

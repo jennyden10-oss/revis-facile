@@ -94,3 +94,16 @@ Les tests locaux utilisent des données fictives. Ils vérifient le maintien de 
 ### Robustesse du format Gemini
 
 Après les essais sur les volcans, le format de réponse accepte l'objet `{"questions":[...]}`, un tableau de questions ou une question unique. Les virgules finales hors des chaînes et les blocs JSON entourés de marques de code sont normalisés sans inventer ni compléter de contenu. Si le JSON demeure illisible, une seule relance de format est tentée dans la limite de trois appels HTTP par lot. Toutes les questions restent soumises aux mêmes contrôles et les lots déjà enregistrés restent intacts. Cette correction ne change ni le schéma v2, ni le nom des banques, ni la préproduction. Reprendre directement la banque incomplète après déploiement du nouveau `Code.gs`.
+
+## Étape 4 — Tester les trois modes de révision
+
+Dans le projet TEST existant, remplacer uniquement `Code.gs` par `kit-test/Code.gs` de la version de développement et enregistrer. Mettre à jour le déploiement TEST existant avec une nouvelle version (ne pas lancer `installerTest`). Le site de préproduction utilise le serveur TEST déjà mémorisé. Si tu utilises directement la page intégrée Apps Script, mettre aussi à jour `Index.html` du kit avant de déployer.
+
+1. Ouvrir la préproduction, puis **Mes cours à réviser → Afficher mes cours**. Choisir le cours des volcans dont la banque v2 est complète.
+2. Essayer **Découverte** : une petite série de questions guidées, sans les six questions de la banque entière. Utiliser **Retour** à la fin.
+3. Essayer **Entraînement** : questions guidées puis écrites. Répondre volontairement faux à une question, lire la correction et vérifier qu'une variante différente est proposée à la fin si disponible. Vérifier le score séparé des reprises.
+4. Essayer **Avant l’évaluation** sur le cours dense (banque de 55 questions) : au plus 20 questions, davantage de réponses écrites et des tâches de compréhension si disponibles. Le résultat indique la couverture, pas une maîtrise certifiée de tout le cours.
+5. Pour une liste, vérifier une réponse complète dans un ordre différent puis une réponse partielle sur une autre séance. Tester une coupure Internet pendant une correction écrite nécessitant le serveur.
+6. Revenir aux modes et relancer : des questions sont renouvelées dans la limite de la banque. Vérifier que les questionnaires historiques s'ouvrent encore.
+
+Les cours sans banque complète sont indiqués « Banque de questions à préparer ». En TEST, la préparation reste accessible dans le diagnostic pédagogique (`?analyse=1`). Les séries ne nécessitent ni nouveau scan ni génération IA ; les corrections sémantiques peuvent appeler Gemini. Aucun score n'est encore sauvegardé.
