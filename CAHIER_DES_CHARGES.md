@@ -115,7 +115,7 @@ Les listes et réponses partielles reconnues localement donnent les mêmes déta
 
 ## Étape 6 — Entraînement adapté aux connaissances
 
-**Statut : implémentée et testée localement ; validation dans TEST à réaliser.**
+**Statut : validée sur les essais réels en TEST.**
 
 - Aucun nouveau mode ni bouton. L'entraînement exploite exclusivement les résultats des séances terminées et enregistrées pour l'analyse actuelle du cours. Sans historique pertinent, il conserve le choix progressif de questions de l'étape 4. La découverte et l'évaluation gardent leur sélection générale.
 - Priorités de sélection par connaissance principale : à revoir, à consolider, pas encore travaillées, réussies en autonomie. Dans chaque priorité, favoriser les connaissances essentielles, celles travaillées le moins récemment puis le moins souvent. Une variante existante ne doit pas faire passer une connaissance moins prioritaire avant une autre simplement parce qu'elle est différente.
@@ -124,3 +124,14 @@ Les listes et réponses partielles reconnues localement donnent les mêmes déta
 - Afficher la composition de la séance personnalisée (nombre de cibles à revoir, à consolider, à découvrir ou en rappel). Le nombre de cibles ainsi affiché correspond aux questions initiales, pas aux points attribués. Les connaissances d'appui ne bénéficient toujours pas automatiquement d'un crédit.
 - Ne pas faire appel à Gemini pour sélectionner la série ; les corrections sémantiques de réponses écrites conservent le quota existant. Une séance comportant davantage d'écrits peut donc nécessiter davantage de corrections IA. Aucun changement de modèle, d'archives ou de structure des fichiers de tentatives. Une sauvegarde encore en attente ne peut pas influencer le choix serveur jusqu'à sa confirmation.
 - La sélection est heuristique : des consignes incompatibles, les liens entre connaissances et les formats absents peuvent raccourcir la série ou empêcher une restitution autonome sur une cible. Aucun objectif de maîtrise durable n'est déduit d'un seul succès. Les récompenses et la refonte graphique restent à réaliser séparément.
+
+
+## Étape 6 bis — Un seul parcours de révision et préparation automatique
+
+- Accueil « Mes cours » : liste chargée dès la connexion, choix d'un cours pour accéder directement aux trois modes et à sa progression. Les cours prêts indiquent le nombre de questions disponibles ; les cours non prêts permettent de reprendre la préparation en appuyant sur leur titre.
+- « Ajouter un cours » : sélectionner les photos, créer le cours, modifier si besoin le titre proposé après analyse, puis enregistrer et préparer les questions. Le cours et son analyse sont archivés avant de produire la banque v2, sans créer de questionnaire d'ancien format.
+- La banque se prépare automatiquement, par lots successifs, tant que la page reste ouverte (maximum 30 lots par lancement). En cas de coupure, de limite Gemini ou d'absence de progression, le cours reste enregistré ; une nouvelle pression sur son titre reprend les objectifs manquants sans rescanner les pages. Une analyse ancienne peut être actualisée à cette occasion. Une banque vide ne permet pas de lancer une séance.
+- Renommer le cours modifie uniquement le titre affiché. Supprimer demande une confirmation explicite et met à la corbeille le dossier du cours (sources, analyses, banques et tentatives) ainsi que les quiz liés. Le dossier et les fichiers liés sont restaurables séparément dans Drive. Aucun quiz historique n'est supprimé automatiquement.
+- Les quiz historiques sans cours visible restent accessibles dans une rubrique repliable « Anciens questionnaires ». Les quiz liés à un cours visible ne doublonnent plus sa carte. Les données existantes sont conservées.
+- Les modes de révision, le suivi, la correction et les sessions sont conservés. Aucun changement de modèle IA, de facturation, d'APK ou d'interface de production. La refonte graphique et les récompenses restent à venir.
+- Validation simulée sur les deux transports, y compris interruption, reprise, renommage et suppression ; validation réelle en TEST à réaliser.

@@ -55,6 +55,12 @@
       background: #f0f3f5; color: #68758b; border-color: #ddd; cursor: default;
     }
     .retour-revision { color: #155e63; background: transparent; padding: 10px; border: 0; cursor: pointer; }
+    .titre-ajout { color: #155e63; font-size: 20px; font-weight: bold; cursor: pointer; text-align: left; }
+    .anciens-questionnaires { margin-top: 20px; text-align: left; color: #53647b; }
+    .ligne-cours { margin: 14px 0; padding-bottom: 12px; border-bottom: 1px solid #e6ecef; }
+    .ligne-cours > button:not(:first-child) { background: white; border: 1px solid #c9d7dc; color: #155e63; border-radius: 8px; padding: 8px 12px; margin: 0 4px; cursor: pointer; }
+    .ligne-cours p { margin: 8px 0 0; }
+    #actualiserCoursRevision { background: transparent; color: #155e63; border: 0; text-decoration: underline; cursor: pointer; }
     .statut-revision { color: #68758b; font-size: 14px; }
     #reponseEcriteQuiz { box-sizing: border-box; font: inherit; }
     .grille-progression-revision { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -86,20 +92,16 @@
   <p id="messageSession" role="status"></p>
 <div id="accueilRevision">
 <section class="carte">
-  <h2>📘 Mes cours à réviser</h2>
-  <button type="button" id="actualiserCoursRevision" onclick="afficherCoursRevision()">Afficher mes cours</button>
+  <h2>📘 Mes cours</h2>
+  <button type="button" id="actualiserCoursRevision" onclick="actualiserAccueil()">Actualiser</button>
   <div id="listeCoursRevision" aria-live="polite"></div>
+  <p id="messagePreparationCours" role="status"></p>
   <p id="messageSauvegardes" role="status"></p>
   <button type="button" id="reessayerSauvegardes" hidden onclick="reprendreTentativesEnAttente()">Réessayer les enregistrements</button>
-</section>
-
-<div class="carte">
-  <h2>📚 Ouvrir un questionnaire</h2>
-  <button type="button" onclick="afficherListeQuiz()">
-    📚 Mes questionnaires
-  </button>
-
-  <div id="listeQuiz" aria-live="polite"></div>
+  <details id="anciensQuestionnaires" class="anciens-questionnaires" hidden>
+    <summary>Anciens questionnaires</summary>
+    <div id="listeQuiz" aria-live="polite"></div>
+  </details>
   <form id="formRenommer" class="formulaire-titre" hidden>
     <label for="nouveauTitre">Nouveau titre</label>
     <input id="nouveauTitre" type="text" maxlength="80" required>
@@ -109,16 +111,16 @@
   <p id="messageRenommage" role="status"></p>
   <form id="formSuppression" class="formulaire-titre" hidden>
     <p id="confirmationSuppression"></p>
-    <p>Le questionnaire et ses photos liées pourront être restaurés dans la corbeille Drive.</p>
+    <p id="detailSuppression"></p>
     <button id="confirmerSuppression" type="submit">Mettre à la corbeille</button>
     <button id="annulerSuppression" type="button">Annuler</button>
   </form>
   <p id="messageSuppression" role="status"></p>
   <p id="messageQuiz"></p>
-</div>
+</section>
 
-<div class="carte">
-  <h2>📸 Ajouter un cours</h2>
+<details class="carte" id="ajoutCours">
+  <summary class="titre-ajout">📸 Ajouter un cours</summary>
   <input
     type="file"
     id="photosCours"
@@ -132,15 +134,15 @@
   </button>
   <p>Jusqu’à 8 photos JPEG, PNG ou WebP, dans l’ordre des pages.</p>
   <p id="nombrePhotos">Aucune photo sélectionnée.</p>
-  <button type="button" id="genererQuestionnaire" disabled>Générer le questionnaire</button>
+  <button type="button" id="genererQuestionnaire" disabled>Créer mon cours</button>
   <form id="formTitreLot" class="formulaire-titre" hidden>
-    <label for="titreLot">Titre du questionnaire</label>
+    <label for="titreLot">Titre du cours</label>
     <input id="titreLot" type="text" maxlength="80" required>
-    <button id="validerTitreLot" type="submit">Enregistrer le questionnaire</button>
+    <button id="validerTitreLot" type="submit">Enregistrer et préparer les questions</button>
   </form>
-  <button type="button" id="nouveauLot" hidden>Commencer un autre cours</button>
+  <button type="button" id="nouveauLot" hidden>Abandonner ce cours non enregistré</button>
   <p id="progressionLot" role="status"></p>
-</div>
+</details>
 
 </div>
 
@@ -208,6 +210,10 @@ function terminerSession(message = "", effacerStockage = true) {
   ++numeroProgressionCours;
   retourAccueilRevision();
   document.getElementById("listeCoursRevision").replaceChildren();
+  document.getElementById("anciensQuestionnaires").hidden = true;
+  coursIdsVisibles = null;
+  preparationCoursActive = null;
+  document.getElementById("messagePreparationCours").textContent = "";
   document.getElementById("detailResultatQuiz").replaceChildren();
   for (const id of ["modeQuiz", "personnalisationQuiz", "consigneQuestionQuiz", "titreCoursRevision", "messageModeRevision"]) {
     document.getElementById(id).textContent = "";
@@ -255,7 +261,7 @@ function ouvrirSession(valeur) {
   retourAccueilRevision();
   restaurerLot();
   reprendreTentativesEnAttente();
-  return afficherListeQuiz();
+  return actualiserAccueil();
 }
 
 async function appelerActionProtegee(action, parametres = {}, signal) {
@@ -272,12 +278,14 @@ async function appelerActionProtegee(action, parametres = {}, signal) {
 
 async function afficherListeQuiz() {
   const zone = document.getElementById("listeQuiz");
+  const anciens = document.getElementById("anciensQuestionnaires");
+  const courante = session;
 
   zone.textContent = "Recherche des questionnaires...";
 
   try {
     const donnees = await appelerAvecDelai("listerQuiz");
-    if (!donnees) return;
+    if (!donnees || session !== courante) return;
 
     if (!donnees.succes || !Array.isArray(donnees.questionnaires)) {
       zone.textContent = "Impossible de récupérer les questionnaires.";
@@ -286,12 +294,10 @@ async function afficherListeQuiz() {
 
     zone.replaceChildren();
 
-    if (donnees.questionnaires.length === 0) {
-      zone.textContent = "Aucun questionnaire disponible.";
-      return;
-    }
-
-    donnees.questionnaires.forEach(quiz => {
+    const historiques = donnees.questionnaires.filter(q => !q.coursId || (coursIdsVisibles && !coursIdsVisibles.has(q.coursId)));
+    anciens.hidden = historiques.length === 0;
+    if (!historiques.length) return;
+    historiques.forEach(quiz => {
       const bouton = document.createElement("button");
 
       bouton.type = "button";
@@ -411,6 +417,8 @@ const LIBELLES_MODES = {
 const BOUTONS_MODES = {decouverte:"modeDecouverte",entrainement:"modeEntrainement",evaluation:"modeEvaluation"};
 let coursRevisionChoisi = null;
 let numeroListeRevision = 0;
+let coursIdsVisibles = null;
+let preparationCoursActive = null;
 const seriesPrecedentes = new Map();
 let nombreQuestionsInitiales = 0;
 let reprisesReussies = 0;
@@ -602,6 +610,12 @@ function retourAccueilRevision() {
   if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
 }
 
+async function actualiserAccueil() {
+  const courante=session;
+  await afficherCoursRevision();
+  if(session===courante && session)await afficherListeQuiz();
+}
+
 async function afficherCoursRevision() {
   const courante = session, demande = ++numeroListeRevision;
   if (!courante) return;
@@ -611,33 +625,108 @@ async function afficherCoursRevision() {
     const resultat = await appelerLot("listerCoursAnalyse", {});
     if (!resultat || session !== courante || demande !== numeroListeRevision) return;
     if (!Array.isArray(resultat.cours)) throw new Error("Liste indisponible.");
+    coursIdsVisibles=new Set(resultat.cours.map(c=>c.id));
     zone.replaceChildren();
     if (!resultat.cours.length) zone.textContent = "Aucun cours archivé.";
     for (const cours of [...resultat.cours].sort((a,b) => a.titre.localeCompare(b.titre, "fr"))) {
       const ligne = document.createElement("div");
+      ligne.className = "ligne-cours";
       ligne.dataset.coursId = cours.id;
       const bouton = document.createElement("button");
       bouton.type = "button";
       bouton.className = "bouton-cours-revision";
       bouton.textContent = cours.titre;
-      bouton.disabled = !cours.banquePrete;
-      bouton.onclick = () => afficherChoixModes(cours);
+      bouton.disabled = !cours.banquePrete && Boolean(preparationCoursActive);
+      bouton.onclick = () => cours.banquePrete ? afficherChoixModes(cours) : preparerCoursRevision(cours);
       ligne.appendChild(bouton);
-      if (!cours.banquePrete) {
-        const statut = document.createElement("p");
-        statut.className = "statut-revision";
-        statut.textContent = "Banque de questions à préparer.";
-        ligne.appendChild(statut);
-      }
+      const objetCours = {...cours,estCours:true};
+      const renommer = document.createElement("button");
+      renommer.type = "button";renommer.textContent = "Renommer";
+      renommer.setAttribute("aria-label","Renommer « "+cours.titre+" »");
+      renommer.onclick = () => proposerRenommage(objetCours);
+      const supprimer = document.createElement("button");
+      supprimer.type = "button";supprimer.textContent = "Supprimer";
+      supprimer.setAttribute("aria-label","Supprimer « "+cours.titre+" »");
+      supprimer.onclick = () => proposerSuppression(objetCours);
+      ligne.appendChild(renommer);ligne.appendChild(supprimer);
+      const statut = document.createElement("p");
+      statut.className="statut-revision";
+      statut.textContent=cours.banquePrete
+        ? "Prêt à réviser · "+cours.nombreQuestionsBanque+" questions disponibles"
+        : (preparationCoursActive?.id===cours.id ? "Préparation en cours…" : "Appuie sur le titre pour préparer ou reprendre les questions.");
+      ligne.appendChild(statut);
       zone.appendChild(ligne);
     }
+    return resultat.cours;
   } catch (erreur) {
     if (session === courante && demande === numeroListeRevision) zone.textContent = erreur.message;
   }
 }
 
+// Les lots déjà validés sont enregistrés dans Drive. On ne reprend que
+// ceux qui manquent, à la suite, avec un plafond de sécurité par lancement.
+async function preparerCoursRevision(cours) {
+  if (!session || !cours?.id || preparationCoursActive) return;
+  const courante=session, operation={id:cours.id};
+  preparationCoursActive=operation;
+  actualiserCommandesLot();
+  const message=document.getElementById("messagePreparationCours");
+  const zone=document.getElementById("listeCoursRevision");
+  for (const ligne of Array.from(zone.children)) {
+    if (ligne.dataset.coursId===cours.id) ligne.children[0].disabled=true;
+  }
+  let termine=false;
+  try {
+    message.textContent="Analyse de « "+cours.titre+" »…";
+    const analyse=await appelerLot("reanalyserCours",{coursId:cours.id});
+    if(!analyse || session!==courante)return;
+    const r=await appelerLot("etatBanque",{coursId:cours.id});
+    if(!r || session!==courante)return;
+    let banque=r.banque;
+    for(let i=0;i<30 && !banque.complete && session===courante;i++){
+      message.textContent="Préparation de « "+cours.titre+" » : "+banque.nombreQuestions+" / "+banque.nombreObjectifs+" questions…";
+      const avant=banque.objectifsRestants;
+      const resultat=await appelerLot("genererBanqueLot",{coursId:cours.id});
+      if(!resultat || session!==courante)return;
+      banque=resultat.banque;
+      if(!banque.complete && banque.objectifsRestants>=avant)throw new Error("La préparation n’a pas avancé. Réessaie plus tard.");
+    }
+    if(session!==courante)return;
+    if(banque.complete && banque.nombreQuestions>0){
+      termine=true;
+      message.textContent="✓ « "+cours.titre+" » est prêt à réviser.";
+    }else if(banque.complete){
+      message.textContent="Aucune question utilisable sans document pour ce cours. Vérifie les photos ; le cours est conservé.";
+    }else{
+      message.textContent="Les premières questions sont conservées. Appuie sur le cours pour terminer sa préparation.";
+    }
+  }catch(e){
+    if(session===courante)message.textContent="« "+cours.titre+" » : "+e.message+" Appuie sur le cours pour reprendre.";
+  }finally{
+    if(preparationCoursActive===operation){preparationCoursActive=null;actualiserCommandesLot();}
+    if(session===courante){
+      if(navigator.onLine===false){
+        for(const ligne of Array.from(zone.children)){
+          if(ligne.dataset.coursId===cours.id){
+            ligne.children[0].disabled=false;
+            if(ligne.children[3])ligne.children[3].textContent="Préparation à reprendre après reconnexion.";
+          }
+        }
+      } else {
+        const liste=await afficherCoursRevision();
+        if(liste?.some(c=>c.id===cours.id && c.banquePrete)){
+          termine=true;
+          message.textContent="✓ « "+cours.titre+" » est prêt à réviser.";
+        }
+      }
+    }
+  }
+  return termine;
+}
+
 function afficherChoixModes(cours) {
   if (!session || !cours?.banquePrete) return;
+  fermerRenommage();fermerSuppression();
   ++ouvertureQuiz;
   coursRevisionChoisi = cours;
   window.quizEnCours = null;
@@ -1006,14 +1095,15 @@ function enregistrerLotLocal(lot, idTermine) {
 function actualiserCommandesLot() {
   const nombre = champPhotos.files.length;
   const titreAValider = typeof lotEnCours?.titre === "string";
-  boutonFichiers.disabled = traitementLot || titreAValider;
+  const occupe = traitementLot || Boolean(preparationCoursActive);
+  boutonFichiers.disabled = occupe || titreAValider;
   boutonGeneration.hidden = titreAValider;
-  boutonGeneration.disabled = traitementLot || (!nombre && !lotEnCours);
+  boutonGeneration.disabled = occupe || (!nombre && !lotEnCours);
   formTitreLot.hidden = !titreAValider;
-  champTitreLot.disabled = traitementLot;
-  boutonValiderTitre.disabled = traitementLot;
+  champTitreLot.disabled = occupe;
+  boutonValiderTitre.disabled = occupe;
   boutonGeneration.textContent = lotEnCours && !traitementLot
-    ? "Réessayer" : "Générer le questionnaire";
+    ? "Réessayer" : "Créer mon cours";
   boutonNouveauLot.hidden = !lotEnCours;
   boutonNouveauLot.disabled = traitementLot;
   nombrePhotos.textContent = nombre
@@ -1035,9 +1125,10 @@ function restaurerLot() {
         typeof memorise.id === "string" && Array.isArray(memorise.empreintes) &&
         memorise.empreintes.length >= 1 && memorise.empreintes.length <= MAX_PHOTOS_LOT) {
       lotEnCours = memorise;
+      document.getElementById("ajoutCours").open = true;
       if (typeof memorise.titre === "string") {
         champTitreLot.value = memorise.titre;
-        progressionLot.textContent = "Vérifie le titre, puis enregistre le questionnaire.";
+        progressionLot.textContent = "Vérifie le titre, puis prépare les questions.";
       } else {
         progressionLot.textContent = "Un cours est en attente. Appuie sur Réessayer pour le reprendre.";
       }
@@ -1085,6 +1176,9 @@ async function preparerImage(fichier) {
 }
 
 const MESSAGES_LOT = {
+  BANQUE_EN_COURS: "La préparation est encore en cours. Attends un instant puis réessaie.",
+  BANQUE_ANALYSE_MODIFIEE: "Le cours a changé. Reprends sa préparation.",
+  BANQUE_GEMINI_INDISPONIBLE: "Gemini n’a pas produit de nouvelles questions valides. Les questions déjà créées restent enregistrées. Réessaie plus tard.",
   BANQUE_NON_PRETE: "La banque de questions de ce cours n’est pas encore prête.",
   BANQUE_ANALYSE_REQUISE: "Actualise d’abord l’analyse pédagogique photo par photo.",
   BANQUE_INVALIDE: "La banque enregistrée est invalide. Vérifie le fichier dans Drive.",
@@ -1114,12 +1208,12 @@ const MESSAGES_LOT = {
   GEMINI_NON_CONFIGURE: "La génération n’est pas encore configurée.",
   GEMINI_INDISPONIBLE: "Gemini n’a pas pu créer le questionnaire. Réessaie dans un instant.",
   DRIVE_NON_CONFIGURE: "Les dossiers de l’application ne sont pas configurés.",
-  ARCHIVAGE_INTERROMPU: "L’archivage a été interrompu. Appuie à nouveau sur Enregistrer le questionnaire.",
+  ARCHIVAGE_INTERROMPU: "L’archivage a été interrompu. Appuie à nouveau sur Enregistrer.",
   TITRE_INVALIDE: "Saisis un titre de 1 à 80 caractères.",
   BROUILLON_INTROUVABLE: "Le questionnaire à enregistrer est introuvable.",
   QUESTIONNAIRE_INTROUVABLE: "Ce questionnaire est introuvable. Actualise Mes questionnaires.",
   ARCHIVE_INTROUVABLE: "Le dossier d’archives lié à ce questionnaire est introuvable.",
-  TITRE_MODIFIE: "Le titre a changé. Actualise Mes questionnaires avant de le renommer.",
+  TITRE_MODIFIE: "Le titre a changé. Actualise la liste avant de le renommer.",
   RENOMMAGE_INTERROMPU: "Le renommage a été interrompu. Réessaie.",
   QUESTIONNAIRE_AMBIGU: "Plusieurs fichiers correspondent à ce questionnaire. Vérifie-les dans Drive.",
   SUPPRESSION_INTERROMPUE: "Drive n’a pas terminé la mise à la corbeille. Le questionnaire reste disponible. Réessaie.",
@@ -1127,9 +1221,8 @@ const MESSAGES_LOT = {
 };
 
 async function appelerAvecDelai(action, parametres) {
-  const commande = action === "validerTitre" ? "Enregistrer le questionnaire"
-    : action === "renommerQuiz" ? "Enregistrer"
-    : action === "supprimerQuiz" ? "Mettre à la corbeille" : "Réessayer";
+  const commande = ["validerTitre","validerCours","renommerQuiz","renommerCours"].includes(action) ? "Enregistrer"
+    : ["supprimerQuiz","supprimerCours"].includes(action) ? "Mettre à la corbeille" : "Réessayer";
   const consigne = action === "chargerQuiz"
     ? " Vérifie ta connexion, puis appuie de nouveau sur le questionnaire."
     : (action === "verifierReponse" || action === "corrigerReponseSeance")
@@ -1144,10 +1237,10 @@ async function appelerAvecDelai(action, parametres) {
   const interruption = new Promise((_, rejeter) => {
     horsLigne = () => rejeter(new Error(messageHorsLigne));
     window.addEventListener("offline", horsLigne);
-    const generation = action === "genererQuiz" || action === "analyserCours";
+    const generation = ["genererQuiz","analyserCours","reanalyserCours","genererBanqueLot"].includes(action);
     minuterie = setTimeout(() => {
       rejeter(new Error(generation
-        ? "La réponse tarde. L’analyse ou le questionnaire est peut-être encore en cours. Appuie sur Réessayer pour vérifier."
+        ? "La réponse tarde. La préparation est peut-être encore en cours. Appuie sur Réessayer pour vérifier."
         : "Le serveur met trop de temps à répondre." + consigne));
     }, generation ? 120000 : 30000);
   });
@@ -1175,7 +1268,7 @@ async function appelerLot(action, parametres) {
 }
 
 async function genererDepuisPhotos() {
-  if (traitementLot || !session || typeof lotEnCours?.titre === "string") return;
+  if (traitementLot || preparationCoursActive || !session || typeof lotEnCours?.titre === "string") return;
   const sessionEnvoi = session;
   const fichiers = Array.from(champPhotos.files);
   if (!fichiers.length && !lotEnCours) return;
@@ -1221,18 +1314,14 @@ async function genererDepuisPhotos() {
     }
 
     progressionLot.textContent = "Analyse du cours…";
-    if (!await appelerLot("analyserCours", { lotId })) return;
-    progressionLot.textContent = "Création du questionnaire…";
-    const resultat = await appelerLot("genererQuiz", { lotId });
-    if (!resultat) return;
-    if (resultat.quiz.aValider) {
-      lotEnCours.titre = resultat.quiz.titre;
-      champTitreLot.value = resultat.quiz.titre;
-      enregistrerLotLocal(lotEnCours);
-      progressionLot.textContent = "Vérifie le titre, puis enregistre le questionnaire.";
-    } else {
-      await terminerEnregistrementLot(lotId, resultat.quiz.titre);
-    }
+    const resultat = await appelerLot("analyserCours", { lotId });
+    if (!resultat || session !== sessionEnvoi) return;
+    const titre = String(resultat.analyse?.analyse?.titre || "Nouveau cours")
+      .replace(/[\u0000-\u001f\u007f]+/g," ").trim().slice(0,80).trim() || "Nouveau cours";
+    lotEnCours.titre = titre;
+    champTitreLot.value = titre;
+    enregistrerLotLocal(lotEnCours);
+    progressionLot.textContent = "Vérifie le titre, puis prépare les questions.";
   } catch (erreur) {
     if (session === sessionEnvoi) {
       progressionLot.textContent = erreur.message;
@@ -1243,11 +1332,14 @@ async function genererDepuisPhotos() {
   }
 }
 
-async function terminerEnregistrementLot(lotId, titre) {
+async function terminerEnregistrementLot(lotId, cours) {
+  if (!cours?.id || !cours.titre) throw new Error("Confirmation du cours indisponible. Réessaie.");
   enregistrerLotLocal(null, lotId);
   reinitialiserPhotos();
-  progressionLot.textContent = "Questionnaire créé : " + titre;
-  await afficherListeQuiz();
+  progressionLot.textContent = "Cours enregistré : " + cours.titre;
+  document.getElementById("ajoutCours").open = false;
+  await afficherCoursRevision();
+  if (!cours.banquePrete) await preparerCoursRevision(cours);
 }
 
 champTitreLot.addEventListener("input", () => {
@@ -1258,7 +1350,7 @@ champTitreLot.addEventListener("input", () => {
 
 formTitreLot.addEventListener("submit", async evenement => {
   evenement.preventDefault();
-  if (traitementLot || !session || !lotEnCours) return;
+  if (traitementLot || preparationCoursActive || !session || !lotEnCours) return;
   const sessionCourante = session;
   const lotId = lotEnCours.id;
   const titre = champTitreLot.value.trim();
@@ -1272,8 +1364,8 @@ formTitreLot.addEventListener("submit", async evenement => {
   actualiserCommandesLot();
   progressionLot.textContent = "Enregistrement et archivage des photos…";
   try {
-    const resultat = await appelerLot("validerTitre", { lotId, titre });
-    if (resultat) await terminerEnregistrementLot(lotId, resultat.quiz.titre);
+    const resultat = await appelerLot("validerCours", { lotId, titre });
+    if (resultat && session===sessionCourante) await terminerEnregistrementLot(lotId, resultat.cours);
   } catch (erreur) {
     if (session === sessionCourante) progressionLot.textContent = erreur.message;
   } finally {
@@ -1319,11 +1411,17 @@ formRenommer.addEventListener("submit", async evenement => {
   enregistrerRenommage.disabled = annulerRenommage.disabled = nouveauTitre.disabled = true;
   messageRenommage.textContent = "Enregistrement du nouveau titre…";
   try {
-    const resultat = await appelerLot("renommerQuiz", {
+    const estCours=Boolean(quizARenommer.estCours);
+    const resultat = await appelerLot(estCours?"renommerCours":"renommerQuiz", {
       id: quizARenommer.id, titreActuel: quizARenommer.titre, titre
     });
-    if (!resultat) return;
+    if (!resultat || session!==sessionCourante) return;
     fermerRenommage();
+    if(estCours){
+      messageRenommage.textContent="Cours renommé.";
+      await afficherCoursRevision();
+      return;
+    }
     messageRenommage.textContent = resultat.quiz.archiveRenommee
       ? "Questionnaire et dossier d’archives renommés."
       : "Questionnaire renommé. Aucun dossier d’archives lié.";
@@ -1359,6 +1457,9 @@ function proposerSuppression(quiz) {
   fermerRenommage();
   quizASupprimer = quiz;
   confirmationSuppression.textContent = "Mettre « " + quiz.titre + " » à la corbeille ?";
+  document.getElementById("detailSuppression").textContent = quiz.estCours
+    ? "Le cours, ses photos, ses questions et ses résultats seront placés dans la corbeille Drive."
+    : "Le questionnaire et ses photos liées pourront être restaurés dans la corbeille Drive.";
   messageSuppression.textContent = "";
   formSuppression.hidden = false;
   annulerSuppression.focus();
@@ -1373,9 +1474,15 @@ formSuppression.addEventListener("submit", async evenement => {
   confirmerSuppression.disabled = annulerSuppression.disabled = true;
   messageSuppression.textContent = "Mise à la corbeille…";
   try {
-    const resultat = await appelerLot("supprimerQuiz", { id, titre });
-    if (!resultat) return;
+    const estCours=Boolean(quizASupprimer.estCours);
+    const resultat = await appelerLot(estCours?"supprimerCours":"supprimerQuiz", { id, titre });
+    if (!resultat || session!==sessionCourante) return;
     fermerSuppression();
+    if(estCours){
+      messageSuppression.textContent="Cours et résultats placés dans la corbeille Drive.";
+      await afficherCoursRevision();
+      return;
+    }
     messageSuppression.textContent = resultat.archiveSupprimee
       ? "Questionnaire et photos placés dans la corbeille Drive."
       : resultat.dejaSupprime ? "Le questionnaire ne figure plus dans la liste."
@@ -1384,7 +1491,10 @@ formSuppression.addEventListener("submit", async evenement => {
     for (const ligne of Array.from(liste.children)) {
       if (ligne.dataset.quizId === id) ligne.remove();
     }
-    if (!liste.children.length) liste.textContent = "Aucun questionnaire disponible.";
+    if (!liste.children.length) {
+      liste.textContent = "";
+      document.getElementById("anciensQuestionnaires").hidden = true;
+    }
     if (window.idSessionQuiz === id) {
       window.quizEnCours = null;
       window.idSessionQuiz = null;

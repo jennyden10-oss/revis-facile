@@ -1066,6 +1066,7 @@ function diagnosticBanqueTest_(dossier, detail) {
 function genererBanqueLot_(donnees) {
   const id=donnees.coursId, cle="BANQUE_EN_COURS_V2_"+id;
   const travail=avecVerrouSessions_(props=>{
+    if (props.getProperty("SUPPRESSION_COURS_"+id)) throw erreurLot_("SUPPRESSION_A_REPRENDRE");
     const ctx=contexteBanque_(props,id);
     actualiserLienBanque_(ctx);
     const lot=choisirLotBanque_(ctx.connaissances,ctx.banque.questions);
@@ -1839,7 +1840,7 @@ function doPost(e) {
     }
 
     const actionsProtegees = [
-      "chargerQuiz", "verifierReponse", "listerQuiz", "listerCoursAnalyse", "preparerSeance", "corrigerReponseSeance", "enregistrerTentative", "progressionCours", "reanalyserCours", "etatBanque", "genererBanqueLot", "preparerLot", "analyserCours", "genererQuiz", "ajouterPhoto", "validerTitre", "renommerQuiz", "supprimerQuiz"
+      "chargerQuiz", "verifierReponse", "listerQuiz", "listerCoursAnalyse", "preparerSeance", "corrigerReponseSeance", "enregistrerTentative", "progressionCours", "reanalyserCours", "etatBanque", "genererBanqueLot", "preparerLot", "analyserCours", "genererQuiz", "ajouterPhoto", "validerTitre", "renommerQuiz", "supprimerQuiz", "validerCours", "renommerCours", "supprimerCours"
     ];
     if (!actionsProtegees.includes(donnees.action)) {
       return reponseJson_(reponse);
@@ -1897,6 +1898,15 @@ if (donnees.action === "listerQuiz") {
     }
     if (donnees.action === "genererQuiz") {
       return reponseJson_({ succes: true, quiz: genererLot_(donnees) });
+    }
+    if (donnees.action === "validerCours") {
+      return reponseJson_({succes:true,cours:validerCoursLot_(donnees)});
+    }
+    if (donnees.action === "renommerCours") {
+      return reponseJson_({succes:true,cours:renommerCours_(donnees)});
+    }
+    if (donnees.action === "supprimerCours") {
+      return reponseJson_({succes:true,...supprimerCours_(donnees)});
     }
     if (donnees.action === "validerTitre" || donnees.action === "renommerQuiz") {
       const quiz = donnees.action === "validerTitre"
@@ -2098,7 +2108,8 @@ function listerQuiz_() {
       ) {
         questionnaires.push({
           id: quiz.id,
-          titre: quiz.titre
+          titre: quiz.titre,
+          ...(idCoursValide_(quiz.coursId) ? {coursId:quiz.coursId} : {})
         });
       }
     } catch (erreur) {
@@ -2505,7 +2516,7 @@ function assurerCoursLot_(props, cleLot, lot, dossierQuiz, titre, quizId) {
   if (manifestePhotos && manifesteHistorique) { if (!memeCours_(manifestePhotos.cours, manifesteHistorique.cours)) throw erreurLot_("ARCHIVAGE_INTERROMPU"); manifesteHistorique.fichier.setTrashed(true); cours = manifestePhotos.cours; }
   else if (manifestePhotos) cours = manifestePhotos.cours;
   else if (manifesteHistorique) cours = deplacerManifesteCours_(manifesteHistorique.fichier, manifesteHistorique.cours, photos).cours;
-  else { cours = { schema: SCHEMA_COURS, type: "cours", id: lot.coursId, titre, dossierPhotosId: lot.dossierId, quizIds: [quizId], analyseNotions: analyseExistante ? { schema: analyseExistante.analyse.schema, fichierId: analyseExistante.fichier.getId(), genereeLe: analyseExistante.analyse.genereeLe || null } : null, banqueQuestions: null, suiviAcquis: null, creeLe: new Date().toISOString() }; photos.createFile(nomFichierCours_(cours.id), JSON.stringify(cours), "application/json"); }
+  else { cours = { schema: SCHEMA_COURS, type: "cours", id: lot.coursId, titre, dossierPhotosId: lot.dossierId, quizIds: quizId ? [quizId] : [], analyseNotions: analyseExistante ? { schema: analyseExistante.analyse.schema, fichierId: analyseExistante.fichier.getId(), genereeLe: analyseExistante.analyse.genereeLe || null } : null, banqueQuestions: null, suiviAcquis: null, creeLe: new Date().toISOString() }; photos.createFile(nomFichierCours_(cours.id), JSON.stringify(cours), "application/json"); }
   if (cours.dossierPhotosId !== lot.dossierId) throw erreurLot_("ARCHIVAGE_INTERROMPU");
   const racineCours = dossierCoursPartages_(dossierLotConfigure_(props, "DOSSIER_TRAITES")); const nomPhotos = "Cours_" + cours.id;
   if (photos.getName() !== nomPhotos) photos.setName(nomPhotos); if (!parentEst_(photos, racineCours)) photos.moveTo(racineCours); return cours;
@@ -2557,6 +2568,7 @@ function resumeAnalyseArchivee_(cours, analyse) {
 
 function listerCoursAnalyse_() {
   const props = PropertiesService.getScriptProperties();
+  migrerManifestesCours_(dossierLotConfigure_(props,"DOSSIER_QUIZ"));
   const racine = racineCoursArchivee_(props);
   if (!racine) return [];
   const dossiers = racine.getFolders();
@@ -2610,6 +2622,7 @@ function reanalyserCours_(donnees) {
   const id = donnees.coursId;
   const cle = "REANALYSE_" + id;
   const travail = avecVerrouSessions_(props => {
+    if (props.getProperty("SUPPRESSION_COURS_"+id)) throw erreurLot_("SUPPRESSION_A_REPRENDRE");
     const { dossier, manifeste } = coursArchive_(props, id);
     const ancienne = lireAnalyseCoursDans_(dossier, id);
     if (analyseCoursActuelle_(ancienne?.analyse)) {
@@ -2668,6 +2681,115 @@ function reanalyserCours_(donnees) {
       if (reservation?.nonce === travail.nonce) props.deleteProperty(cle);
     });
   }
+}
+
+// Nouveau parcours : archiver directement le cours analysé, sans générer
+// l'ancien questionnaire intermédiaire. L'identifiant du lot et celui du
+// cours restent stables jusqu'à confirmation, y compris si Drive a déjà écrit.
+function validerCoursLot_(donnees) {
+  const titre = titreQuizValide_(donnees.titre);
+  return avecVerrouSessions_(props => {
+    const { cle, lot } = lireLot_(props, donnees);
+    if (!lot || !idCoursValide_(lot.coursId)) throw erreurLot_("LOT_INVALIDE");
+    const dossier = DriveApp.getFolderById(lot.dossierId);
+    if (dossier.isTrashed()) throw erreurLot_("COURS_INTROUVABLE");
+    const analyse = lireAnalyseCoursDans_(dossier, lot.coursId);
+    if (!analyseCoursActuelle_(analyse?.analyse)) throw erreurLot_("BANQUE_ANALYSE_REQUISE");
+    const photos = Array.from({length:lot.nombre},(_,i)=>photoLot_(dossier,i));
+    if (photos.some(p=>!p)) throw erreurLot_("LOT_INCOMPLET");
+    if (lot.enCoursJusqua > Date.now() || lot.analyseEnCoursJusqua > Date.now()) throw erreurLot_("ANALYSE_EN_COURS");
+    try {
+      const cours = assurerCoursLot_(props,cle,lot,dossierLotConfigure_(props,"DOSSIER_QUIZ"),titre,null);
+      lot.termine = true;
+      props.setProperty(cle,JSON.stringify(lot));
+      return resumeAnalyseArchivee_(cours,analyse.analyse);
+    } catch (e) {
+      console.error(e);
+      throw erreurLot_("ARCHIVAGE_INTERROMPU");
+    }
+  });
+}
+
+function renommerCours_(donnees) {
+  const titre = titreQuizValide_(donnees.titre);
+  return avecVerrouSessions_(props => {
+    const { dossier, manifeste } = coursArchive_(props,donnees.id);
+    if (props.getProperty("SUPPRESSION_COURS_"+donnees.id)) throw erreurLot_("SUPPRESSION_A_REPRENDRE");
+    if (manifeste.cours.titre !== donnees.titreActuel && manifeste.cours.titre !== titre) throw erreurLot_("TITRE_MODIFIE");
+    if (manifeste.cours.titre !== titre) {
+      manifeste.cours.titre = titre;
+      try { manifeste.fichier.setContent(JSON.stringify(manifeste.cours)); }
+      catch (e) { throw erreurLot_("RENOMMAGE_INTERROMPU"); }
+    }
+    // Ne jamais renommer le dossier technique ni modifier l'analyse :
+    // cela ne change ni l'empreinte de banque ni les acquis.
+    return resumeAnalyseArchivee_(manifeste.cours,lireAnalyseCoursDans_(dossier,donnees.id)?.analyse);
+  });
+}
+
+function quizActifsLiesAuCours_(props,id) {
+  const resultats=[];
+  const fichiers=dossierLotConfigure_(props,"DOSSIER_QUIZ").getFiles();
+  while(fichiers.hasNext()) {
+    const f=fichiers.next();
+    if(f.isTrashed() || !/\.(?:json|en-cours)$/i.test(f.getName())) continue;
+    let q;
+    try {q=lireQuizFichier_(f);} catch(e) {if(e instanceof SyntaxError)continue;throw e;}
+    if(q?.coursId===id && typeof q.id==="string" && Array.isArray(q.questions)) resultats.push(f);
+  }
+  return resultats;
+}
+
+function supprimerCours_(donnees) {
+  const id=donnees.id;
+  if(!idCoursValide_(id))throw erreurLot_("COURS_INTROUVABLE");
+  return avecVerrouSessions_(props=>{
+    const cle="SUPPRESSION_COURS_"+id;
+    let operation=JSON.parse(props.getProperty(cle)||"null"),dossier,fichiers;
+    if(operation) {
+      if(operation.titre!==donnees.titre)throw erreurLot_("TITRE_MODIFIE");
+      dossier=DriveApp.getFolderById(operation.dossierId);
+      fichiers=operation.fichiersIds.map(id=>DriveApp.getFileById(id));
+    } else {
+      const racine=racineCoursArchivee_(props);
+      if(!racine)return {dejaSupprime:true};
+      const dossiers=racine.getFoldersByName("Cours_"+id);
+      let actif=false;
+      while(dossiers.hasNext())if(!dossiers.next().isTrashed())actif=true;
+      if(!actif)return {dejaSupprime:true};
+      const ctx=coursArchive_(props,id);
+      dossier=ctx.dossier;
+      if(ctx.manifeste.cours.titre!==donnees.titre)throw erreurLot_("TITRE_MODIFIE");
+      // Ne pas placer le dossier à la corbeille pendant un appel d'analyse
+      // ou de génération qui pourrait encore y publier un fichier.
+      if(["REANALYSE_"+id,"BANQUE_EN_COURS_V2_"+id].some(k=>
+          JSON.parse(props.getProperty(k)||"null")?.jusqua>Date.now()))throw erreurLot_("BANQUE_EN_COURS");
+      fichiers=quizActifsLiesAuCours_(props,id);
+      operation={titre:ctx.manifeste.cours.titre,dossierId:dossier.getId(),fichiersIds:fichiers.map(f=>f.getId())};
+      const contenu=JSON.stringify(operation);
+      if(contenu.length>7500)throw erreurLot_("SUPPRESSION_INTERROMPUE");
+      props.setProperty(cle,contenu);
+    }
+    try {
+      // Les éléments liés vont à la corbeille avant le dossier principal.
+      // Le dossier contient les photos, l'analyse, la banque et les tentatives.
+      for(const f of fichiers)if(!f.isTrashed())f.setTrashed(true);
+      if(!dossier.isTrashed())dossier.setTrashed(true);
+    } catch(e) {
+      console.error(e);
+      try {
+        if(dossier.isTrashed()&&fichiers.every(f=>f.isTrashed())){
+          props.deleteProperty(cle);return {coursSupprime:true};
+        }
+        if(dossier.isTrashed())dossier.setTrashed(false);
+        for(const f of fichiers)if(f.isTrashed())f.setTrashed(false);
+        props.deleteProperty(cle);
+      }catch(restauration){console.error(restauration);throw erreurLot_("SUPPRESSION_A_REPRENDRE");}
+      throw erreurLot_("SUPPRESSION_INTERROMPUE");
+    }
+    props.deleteProperty(cle);
+    return {coursSupprime:true};
+  });
 }
 
 function validerTitreLot_(donnees) {

@@ -145,3 +145,17 @@ Mettre à jour uniquement le `Code.gs` du projet TEST existant depuis `kit-test/
 5. Les modes Découverte et Avant l'évaluation conservent leur sélection générale. Les anciens questionnaires restent lisibles. Vérifier la persistance des scores et l'absence de doublons.
 
 Les tests automatisés couvrent le passage d'une reprise réussie à une restitution autonome, la hiérarchie des états, les formats absents, les rappels limités, l'absence d'historique et l'indépendance des deux autres modes. Les essais réels restent nécessaires pour juger la pertinence des questions.
+
+
+## Étape 6 bis — Tester l'accueil unifié et la préparation automatique
+
+Remplacer le Code.gs du projet TEST existant par celui de ce kit, enregistrer puis mettre à jour le déploiement existant avec une nouvelle version (garder l'URL). Ne pas lancer installerTest. Pour la préproduction GitHub Pages et l'APK, seule la nouvelle page application.html doit être publiée ; pour la page intégrée Apps Script, remplacer aussi Index.html du kit.
+
+1. Actualiser le site de préproduction : « Mes cours » affiche les cours existants, sans liste de quiz en double. Les anciens quiz indépendants figurent dans « Anciens questionnaires », si présents.
+2. Appuyer sur un cours prêt : les trois modes et les résultats précédents sont accessibles. Revenir à l'accueil.
+3. Déplier « Ajouter un cours », choisir une ou deux photos fictives, créer le cours, corriger si besoin le titre, puis « Enregistrer et préparer les questions ». Vérifier l'apparition du cours et la préparation automatique de sa banque, sans diagnostic ni création de quiz historique. Garder la page ouverte.
+4. Si la préparation est interrompue (réseau, quota ou fermeture), rouvrir l'application après rétablissement du réseau, puis appuyer sur le cours non prêt. Vérifier la reprise sans nouveau scan et sans doublon du cours. Les questions déjà validées doivent être conservées.
+5. Ouvrir le nouveau cours lorsqu'il est prêt, faire une séance et vérifier le suivi après réouverture.
+6. Renommer ce cours fictif : son historique doit rester intact. Puis tester la suppression (annuler d'abord, puis confirmer uniquement pour ce cours jetable). Vérifier que le dossier de cours et les éventuels quiz liés sont dans la corbeille Drive et que les autres cours sont intacts. Pour restaurer un cours supprimé, restaurer le dossier ainsi que ses éventuels fichiers de quiz liés depuis Drive.
+
+La préparation automatique dépend du réseau, des quotas de Gemini et de la page ouverte. Si aucun cours n'a été validé dans ce nouveau parcours, ne pas supprimer un ancien cours pour effectuer le test.

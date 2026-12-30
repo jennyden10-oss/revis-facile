@@ -1029,6 +1029,59 @@ assert(secours.questions.some(q=>q.principaleId==="cible-1"&&estGuidee(q)));
 assert.equal(corrections.length,nbCorrectionsSauvegarde);
 console.log("OK — entraînement personnalisé, priorité des états, formats adaptés, rappels limités, découverte et évaluation inchangées");
 
+// Étape 6 bis : archivage direct, isolation et mise à la corbeille du cours.
+const lotDirect=crypto.randomUUID();
+const publierDirect=(titre,token=jeton)=>appeler("validerCours",{jeton:token,lotId:lotDirect,titre});
+assert(preparer(lotDirect,1).succes);
+assert(chargerPhoto(lotDirect,0,premierCours[0]).succes);
+assert.equal(publierDirect("Cours direct").erreur,"BANQUE_ANALYSE_REQUISE");
+const analyseDirecte=appeler("analyserCours",{jeton,lotId:lotDirect});
+assert(analyseDirecte.succes);
+const coursDirectId=analyseDirecte.analyse.coursId;
+const iaAvantArchive=requetes.length,quizAvantArchive=quiz.fichiers.length;
+assert.equal(publierDirect("Cours direct",autreJeton).erreur,"LOT_INVALIDE");
+pannes.deplacement=true;
+assert.equal(publierDirect("Cours direct").erreur,"ARCHIVAGE_INTERROMPU");
+pannes.deplacement=false;
+const archiveDirecte=publierDirect("Cours direct");
+assert(archiveDirecte.succes && archiveDirecte.cours.id===coursDirectId);
+assert.equal(publierDirect("Titre différent").cours.titre,"Cours direct");
+assert.equal(requetes.length,iaAvantArchive);
+assert.equal(quiz.fichiers.length,quizAvantArchive);
+const dossierDirect=contexte.coursArchive_(contexte.PropertiesService.getScriptProperties(),coursDirectId).dossier;
+const analyseAvantRenommage=dossierDirect.fichiers.find(f=>f.getName().startsWith("Analyse_")).getBlob().getDataAsString();
+assert.equal(appeler("renommerCours",{jeton,id:coursDirectId,titreActuel:"Cours direct",titre:"Cours renommé"}).cours.titre,"Cours renommé");
+assert.equal(dossierDirect.fichiers.find(f=>f.getName().startsWith("Analyse_")).getBlob().getDataAsString(),analyseAvantRenommage);
+assert.equal(dossierDirect.getName(),"Cours_"+coursDirectId);
+const titreCoursInitial=listerCours().find(c=>c.id===cours.id).titre;
+const acquisAvantRenommer=progression().progression;
+assert(appeler("renommerCours",{jeton,id:cours.id,titreActuel:titreCoursInitial,titre:"Titre de test"}).succes);
+assert.deepEqual(progression().progression,acquisAvantRenommer,"Renommer ne réinitialise pas les acquis");
+assert(appeler("renommerCours",{jeton,id:cours.id,titreActuel:"Titre de test",titre:titreCoursInitial}).succes);
+assert.equal(appeler("renommerCours",{jeton,id:coursDirectId,titreActuel:"Cours direct",titre:"Autre"}).erreur,"TITRE_MODIFIE");
+const lieId=crypto.randomUUID();
+const lie=quiz.createFile("Quiz_"+lieId+".json",JSON.stringify({id:lieId,coursId:coursDirectId,titre:"Ancien lié",questions:[{type:"qcm"}]}),"application/json");
+assert.equal(lister().find(q=>q.id===lieId).coursId,coursDirectId);
+const supprimerDirect=(titre="Cours renommé",token=jeton)=>appeler("supprimerCours",{jeton:token,id:coursDirectId,titre});
+assert.equal(supprimerDirect("Cours renommé","invalide").erreur,"SESSION_INVALIDE");
+assert.equal(supprimerDirect("Mauvais titre").erreur,"TITRE_MODIFIE");
+props.set("BANQUE_EN_COURS_V2_"+coursDirectId,JSON.stringify({jusqua:Date.now()+10000}));
+assert.equal(supprimerDirect().erreur,"BANQUE_EN_COURS");
+props.delete("BANQUE_EN_COURS_V2_"+coursDirectId);
+pannes.archiveCorbeille=true;
+assert.equal(supprimerDirect().erreur,"SUPPRESSION_INTERROMPUE");
+pannes.archiveCorbeille=false;
+assert(!dossierDirect.isTrashed() && !lie.isTrashed(),"Retour arrière sur les fichiers liés");
+assert(supprimerDirect().coursSupprime);
+assert(dossierDirect.isTrashed() && lie.isTrashed());
+assert(supprimerDirect().dejaSupprime);
+assert(!listerCours().some(c=>c.id===coursDirectId));
+assert(listerCours().some(c=>c.id===cours.id));
+assert(!sources.isTrashed(),"Le cours voisin est intact");
+assert.equal(publierDirect("Cours direct").erreur,"COURS_INTROUVABLE","Ne pas ressusciter un lot supprimé");
+console.log("OK — archive directe idempotente, renommage sans réanalyse, suppression de la séquence et des quiz liés, isolation");
+
+
 
 
 
@@ -1053,6 +1106,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   let coupeEnvoi = true;
   let coupeGeneration = true;
   let coupeValidation = true;
+  let coupeBanque = false;
   let coupeSuppression = true;
   let ouvrirSansReponse = true;
   let corrigerSansReponse = true;
@@ -1104,9 +1158,10 @@ async function testerInterface(kit = false, preprodPath = null) {
       if (data.action === "ajouterPhoto") envoyees.push(data.indexPhoto);
       const resultat = appeler(data.action, data);
       if (data.action === "ajouterPhoto" && coupeEnvoi ||
-          data.action === "genererQuiz" && coupeGeneration ||
-          data.action === "validerTitre" && coupeValidation ||
-          data.action === "supprimerQuiz" && coupeSuppression ||
+          data.action === "analyserCours" && coupeGeneration ||
+          data.action === "validerCours" && coupeValidation ||
+          data.action === "genererBanqueLot" && coupeBanque ||
+          data.action === "supprimerCours" && coupeSuppression ||
           data.action === "chargerQuiz" && ouvrirSansReponse ||
           data.action === "verifierReponse" && corrigerSansReponse ||
           data.action === "preparerSeance" && preparerSeanceSansReponse ||
@@ -1234,7 +1289,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   coupeEnvoi = false;
   page.navigator.onLine = true;
   const clicGeneration = page.lire("genererQuestionnaire").listeners.click();
-  const attente = await attendreAppel("genererQuiz");
+  const attente = await attendreAppel("analyserCours");
   assert.deepEqual(envoyees, [0, 1], "La photo déjà reçue est ignorée à la reprise.");
   const minuterie = [...page.timers.values()].find(timer => timer.delai === 120000);
   assert(minuterie);
@@ -1261,7 +1316,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   page.lire("titreLot").listeners.input();
   const soumettre = id => page.lire(id).listeners.submit({ preventDefault() {} });
   const clicValidation = soumettre("formTitreLot");
-  const validation = await attendreAppel("validerTitre");
+  const validation = await attendreAppel("validerCours");
   page.navigator.onLine = false;
   page.evenements.dispatchEvent(new Event("offline"));
   await clicValidation;
@@ -1271,22 +1326,46 @@ async function testerInterface(kit = false, preprodPath = null) {
   coupeValidation = false;
   page = navigateur();
   assert.equal(page.lire("titreLot").value, "Révision des fractions");
-  await soumettre("formTitreLot");
-  validation.terminer();
-  assert.match(page.lire("progressionLot").textContent, /Questionnaire créé : Révision des fractions/);
-  assert.equal(lister().filter(quiz => quiz.id === lotOriginal).length, 1);
-  assert.equal(requetes.length, requetesApresCreation);
-  const ligne = page.lire("listeQuiz").children.find(element =>
-    element.children[0].textContent === "📖 Révision des fractions");
+  // L'archive a déjà été écrite, puis le premier lot de banque est créé
+  // mais sa réponse est perdue. Au retour, le cours est directement reprenable.
+  coupeBanque=true;
+  pannes.banque=r=>({questions:[r.questions[0]]});
+  const clicRevalidation=soumettre("formTitreLot");
+  const banqueSuspendue=await attendreAppel("genererBanqueLot");
+  const nouveauCours=listerCours().find(c=>c.titre==="Révision des fractions");
+  assert(nouveauCours && !nouveauCours.banquePrete);
+  assert.equal(etatBanque(nouveauCours.id).banque.nombreQuestions,1);
+  assert.equal(lister().filter(q=>q.id===lotOriginal).length,0,"Pas d'ancien quiz créé");
+  page.navigator.onLine=false;
+  page.evenements.dispatchEvent(new Event("offline"));
+  await clicRevalidation;
+  assert.match(page.lire("messagePreparationCours").textContent,/Connexion Internet interrompue/);
+  assert.equal(stockage.size,1,"Le lot photo est archivé et le cours est récupérable depuis Drive");
+  const lignePartielle=page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===nouveauCours.id);
+  assert(lignePartielle && !lignePartielle.children[0].disabled);
+  validation.terminer();banqueSuspendue.terminer();
+  coupeBanque=false;pannes.banque=null;
+  page=navigateur();
+  await page.contexte.afficherCoursRevision();
+  const ligneReprise=page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===nouveauCours.id);
+  assert(ligneReprise && !ligneReprise.children[0].disabled);
+  await ligneReprise.children[0].onclick();
+  assert.match(page.lire("messagePreparationCours").textContent,/prêt à réviser/);
+  assert.equal(etatBanque(nouveauCours.id).banque.nombreQuestions,4);
+  assert(listerCours().find(c=>c.id===nouveauCours.id).banquePrete);
+  assert(!historiques.some(a=>a.action==="genererQuiz" || a.action==="validerTitre"));
+  assert.equal(requetes.slice(requetesApresCreation).filter(r=>r.contents[0].parts.length>1).length,0,"Aucune réanalyse de photo");
+  const ligne=page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===nouveauCours.id);
   ligne.children[1].onclick();
   assert.equal(page.lire("nouveauTitre").value, "Révision des fractions");
   page.lire("nouveauTitre").value = "Fractions, révision finale";
   await soumettre("formRenommer");
-  assert.match(page.lire("messageRenommage").textContent, /Questionnaire renommé/);
-  assert(lister().some(quiz => quiz.id === lotOriginal && quiz.titre === "Fractions, révision finale"));
-  const ligneRenommee = page.lire("listeQuiz").children.find(element => element.dataset.quizId === lotOriginal);
+  assert.match(page.lire("messageRenommage").textContent, /Cours renommé/);
+  assert(listerCours().some(c=>c.id===nouveauCours.id && c.titre==="Fractions, révision finale"));
+  const ligneRenommee=page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===nouveauCours.id);
   ligneRenommee.children[2].onclick();
   assert.match(page.lire("confirmationSuppression").textContent, /Fractions, révision finale/);
+  assert.match(page.lire("detailSuppression").textContent,/résultats/);
   const appelsAvantAnnulation = historiques.length;
   page.lire("annulerSuppression").listeners.click();
   assert.equal(historiques.length, appelsAvantAnnulation);
@@ -1294,21 +1373,36 @@ async function testerInterface(kit = false, preprodPath = null) {
 
   ligneRenommee.children[2].onclick();
   const clicSuppression = soumettre("formSuppression");
-  const suppression = await attendreAppel("supprimerQuiz");
+  const suppression = await attendreAppel("supprimerCours");
   page.navigator.onLine = false;
   page.evenements.dispatchEvent(new Event("offline"));
   await clicSuppression;
   assert(!page.lire("formSuppression").hidden);
   assert.match(page.lire("messageSuppression").textContent, /Connexion Internet interrompue/);
-  assert(page.lire("listeQuiz").children.some(element => element.dataset.quizId === lotOriginal));
+  assert(page.lire("listeCoursRevision").children.some(element => element.dataset.coursId === nouveauCours.id));
   coupeSuppression = false;
   page.navigator.onLine = true;
   await soumettre("formSuppression");
   suppression.terminer();
   assert(page.lire("formSuppression").hidden);
-  assert(!page.lire("listeQuiz").children.some(element => element.dataset.quizId === lotOriginal));
-  assert(!lister().some(quiz => quiz.id === lotOriginal));
-  assert(quiz.fichiers.filter(f => f.getName() === "Quiz_" + lotOriginal + ".json").length === 1);
+  assert(!page.lire("listeCoursRevision").children.some(element => element.dataset.coursId === nouveauCours.id));
+  assert(!listerCours().some(c=>c.id===nouveauCours.id));
+  assert.equal(quiz.fichiers.filter(f => f.getName() === "Quiz_" + lotOriginal + ".json").length, 0);
+  assert(page.lire("listeQuiz").children.every(l=>!lister().find(q=>q.id===l.dataset.quizId)?.coursId),
+    "Pas de doublon d'un cours dans la rubrique des anciens questionnaires");
+  // Essai sans coupure : une confirmation de titre suffit à lancer la banque.
+  page.lire("photosCours").files=[fichiers[0]];
+  page.lire("photosCours").listeners.change();
+  await page.lire("genererQuestionnaire").listeners.click();
+  page.lire("titreLot").value="Cours prêt automatiquement";
+  await soumettre("formTitreLot");
+  assert.match(page.lire("messagePreparationCours").textContent,/prêt à réviser/);
+  const automatique=listerCours().find(c=>c.titre==="Cours prêt automatiquement");
+  assert(automatique?.banquePrete && automatique.nombreQuestionsBanque===2);
+  assert(page.lire("listeCoursRevision").children.some(l=>l.dataset.coursId===automatique.id));
+  assert(appeler("supprimerCours",{jeton,id:automatique.id,titre:automatique.titre}).succes);
+  await page.contexte.actualiserAccueil();
+  console.log("OK — accueil unifié, archivage sans ancien quiz, banque reprise après fermeture, gestion du cours et préparation automatique");
   const ligneHistorique = page.lire("listeQuiz").children.find(element => element.dataset.quizId === idAncienNom);
   const ouvrir = () => ligneHistorique.children[0].onclick();
   const corriger = () => page.contexte.actionQuiz();
