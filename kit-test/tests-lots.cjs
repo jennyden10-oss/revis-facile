@@ -171,7 +171,9 @@ function environnement() {
         const correction = requete.generationConfig.maxOutputTokens === 256;
         const photo = requete.contents[0].parts[0].text.match(/Photo physique (\d+)\/(\d+)/);
         const analyse = Boolean(photo);
+        const banque = requete.contents[0].parts[0].text.includes("CIBLES_JSON:\n");
         if (analyse) assert.equal(requete.contents[0].parts.length, 2, "Une seule photo par appel d'analyse");
+        if (banque) assert.equal(requete.contents[0].parts.length, 1, "La banque n'envoie pas les photos");
         if (!correction) {
           requetes.push(requete);
           pendantGemini();
@@ -180,10 +182,24 @@ function environnement() {
         if (analyse && pannes.photoEnErreur === Number(photo[1])) throw new Error("Échec d'une page");
         let contenuAnalyse = analyse ? analyseGemini(Number(photo[1])) : null;
         if (contenuAnalyse && pannes.analyse) contenuAnalyse = pannes.analyse(contenuAnalyse, Number(photo[1]), Number(photo[2]));
+        let contenuBanque = null;
+        if (banque) {
+          const cibles = JSON.parse(requete.contents[0].parts[0].text.split("CIBLES_JSON:\n")[1]);
+          assert(cibles.length >= 1 && cibles.length <= 5, "Petits lots de connaissances");
+          contenuBanque = {questions:cibles.flatMap(c=>c.formatsDemandes.map(f=>{
+            const guidee=f==="guidee";
+            return {principale:c.cible,liees:[c.cible],type:guidee?"qcm":"court",niveau:guidee?1:2,
+              operation:c.operations[0],question:(guidee?"Choix fictif : ":"Restitution fictive : ")+c.enonce+" ?",
+              choix:guidee?[c.reponseIndicative,"Distracteur fictif A","Distracteur fictif B"]:[],
+              correctes:guidee?[0]:[],reponsesAcceptees:guidee?[]:[c.reponseIndicative],
+              elementsAttendus:[{attendu:c.reponseIndicative,variantes:[]}],explication:"Explication fictive : "+c.enonce};
+          }))};
+          if (pannes.banque) contenuBanque=pannes.banque(contenuBanque,cibles);
+        }
         return {
           getResponseCode: () => 200,
           getContentText: () => JSON.stringify({
-            candidates: [{ finishReason: pannes.tronquee && analyse ? "MAX_TOKENS" : "STOP", content: { parts: [{ text: JSON.stringify(correction ? { correcte: true } : analyse ? contenuAnalyse : quizGemini) }] } }]
+            candidates: [{ finishReason: pannes.tronquee && analyse ? "MAX_TOKENS" : "STOP", content: { parts: [{ text: JSON.stringify(correction ? { correcte: true } : analyse ? contenuAnalyse : banque ? contenuBanque : quizGemini) }] } }]
           })
         };
       }
@@ -527,7 +543,7 @@ pannes.analyse = (a, page) => {
     const n = index * 6 + j + 1;
     return {id: "item-¡" + n, theme: "Notion de test", enonce: "Énoncé fictif " + n,
       indice: "Indice " + n, questionCible: "Citez la notion fictive " + n + ".", reponseCible: "Réponse " + n,
-      importance: "essentielle", operations: ["memoriser", "analyser"], supportVisuel: n === 25 ? "oui" : "non"};
+      importance: n === 24 ? "complementaire" : "essentielle", operations: ["memoriser", "analyser"], supportVisuel: n === 25 ? "oui" : "non"};
   });
   return { ...a, numero: 99, blocs: [
     { id: "p_¡", titre: "", statut: "EXPLOITÉE", bilan: null, inventaire: inventaire.slice(0, 3) },
@@ -567,14 +583,103 @@ assert(appeler("analyserCours", { jeton, lotId: denseId }).succes);
 assert.equal(requetes.length, avantDense + 4);
 console.log("OK — inventaire dense de 25 unités, regroupement sans perte, quatre photos isolées");
 
+// Étape 3 : banque de questions attachée à la version de l'analyse.
+const etatBanque = (id=cours.id, token=jeton) => appeler("etatBanque",{jeton:token,coursId:id});
+const lotBanque = (id=cours.id, token=jeton) => appeler("genererBanqueLot",{jeton:token,coursId:id});
+assert.equal(etatBanque(cours.id,"invalide").erreur,"SESSION_INVALIDE");
+assert.equal(lotBanque(crypto.randomUUID()).erreur,"COURS_INTROUVABLE");
+const avantBanque = requetes.length, ancienQuiz = fichier.getBlob().getDataAsString();
+assert.equal(etatBanque().banque.nombreQuestions,0);
+assert.equal(etatBanque().banque.nombreObjectifs,4);
+assert.equal(requetes.length,avantBanque);
+// Une seule bonne question et des entrées invalides : conserver la bonne question.
+pannes.banque = (r) => ({questions:[r.questions[0], {...r.questions[0],principale:999}, {...r.questions[0]}]});
+simulerPendantGemini(()=>assert.equal(lotBanque().erreur,"BANQUE_EN_COURS"));
+const premierLotBanque = lotBanque();
+simulerPendantGemini(()=>{});
+pannes.banque=null;
+assert(premierLotBanque.succes);
+assert.equal(premierLotBanque.banque.nombreQuestions,1);
+assert.equal(premierLotBanque.banque.questionsRejetees,2);
+assert.equal(premierLotBanque.banque.objectifsRestants,3);
+const fichierBanque=sources.fichiers.find(f=>f.getName()===premierLotBanque.banque.fichierNom);
+assert(fichierBanque);
+const partielle=fichierBanque.getBlob().getDataAsString();
+// Réponse nulle ou quota : aucun effacement des précédents lots.
+pannes.banque=()=>({questions:[]});
+assert.equal(lotBanque().erreur,"BANQUE_GEMINI_INDISPONIBLE");
+pannes.banque=null;
+assert.equal(fichierBanque.getBlob().getDataAsString(),partielle);
+const diagnosticBanque=sources.fichiers.find(f=>f.getName()==="Diagnostic_Banque_Questions.json"&&!f.isTrashed());
+assert(diagnosticBanque);
+const repriseBanque=lotBanque();
+assert(repriseBanque.succes && repriseBanque.banque.complete);
+assert.equal(repriseBanque.banque.nombreQuestions,4);
+assert.equal(repriseBanque.banque.essentiellesDeuxFormats,2);
+assert.equal(repriseBanque.banque.guidees,2);
+assert.equal(repriseBanque.banque.autonomes,2);
+const banqueFinale=JSON.parse(fichierBanque.getBlob().getDataAsString());
+assert.equal(new Set(banqueFinale.questions.map(q=>q.id)).size,4);
+assert.deepEqual(banqueFinale.questions.filter(q=>q.type==="qcm").map(q=>q.correctes[0]),[0,1]);
+assert(banqueFinale.questions.every(q=>q.elementsAttendus.length && q.connaissancesIds.includes(q.principaleId)));
+assert.equal(ancienQuiz,fichier.getBlob().getDataAsString());
+assert(diagnosticBanque.isTrashed());
+const compteurBanque = requetes.length;
+assert(lotBanque().banque.complete && etatBanque().banque.complete);
+assert.equal(requetes.length,compteurBanque,"Une banque complète ne rappelle pas Gemini.");
+assert.equal(JSON.parse(fichierCours.getBlob().getDataAsString()).banqueQuestions.fichierId,fichierBanque.getId());
+// Une version d'analyse différente n'écrase pas la banque précédente.
+const analyseOriginale=fichierAnalyse.getBlob().getDataAsString();
+const analyseChangee=JSON.parse(analyseOriginale);analyseChangee.genereeLe="autre-version-fictive";
+fichierAnalyse.setContent(JSON.stringify(analyseChangee));
+assert.equal(etatBanque().banque.nombreQuestions,0);
+assert.equal(fichierBanque.getBlob().getDataAsString(),JSON.stringify(banqueFinale));
+fichierAnalyse.setContent(analyseOriginale);
+assert(etatBanque().banque.complete);
+assert.equal(requetes.length,compteurBanque);
+
+// Cours dense : 24 connaissances textuelles dont 23 essentielles et une complémentaire;
+// 1 essentielle nécessite une image et doit rester hors banque.
+assert(generer(denseId).succes);
+assert(valider("Cours dense fictif",denseId).succes);
+const denseCoursId=dense.analyse.coursId;
+const denseDossier=[...dossiers.values()].find(d=>d.nom==="Cours_"+denseCoursId);
+assert(denseDossier);
+const avantBanqueDense=requetes.length;
+assert.equal(etatBanque(denseCoursId).banque.nombreObjectifs,47);
+// Écriture du manifeste interrompue après écriture du premier lot.
+pannes.manifeste=true;
+assert.equal(lotBanque(denseCoursId).succes,false);
+pannes.manifeste=false;
+const etatDense=etatBanque(denseCoursId).banque;
+assert.equal(etatDense.nombreQuestions,10);
+assert.equal(requetes.length,avantBanqueDense+1);
+let resumeDense=etatDense;
+while(!resumeDense.complete){
+  const rep=lotBanque(denseCoursId);assert(rep.succes);
+  resumeDense=rep.banque;
+  assert(requetes.length<=avantBanqueDense+7,"Lots bornés");
+}
+assert.equal(resumeDense.nombreQuestions,47);
+assert.equal(resumeDense.essentiellesDeuxFormats,23);
+assert.equal(resumeDense.connaissancesCouvertes,24);
+assert.equal(resumeDense.essentiellesVisuelles,1);
+assert.equal(requetes.length,avantBanqueDense+5);
+const fichierBanqueDense=denseDossier.fichiers.find(f=>f.getName()===resumeDense.fichierNom);
+const banqueDense=JSON.parse(fichierBanqueDense.getBlob().getDataAsString());
+const visuelle=dense.analyse.analyse.notions[0].connaissances.find(c=>c.supportVisuel==="necessaire").id;
+assert(!banqueDense.questions.some(q=>q.connaissancesIds.includes(visuelle)));
+console.log("OK — banque persistante, 47 questions, couverture, exclusions visuelles, reprises et première banque intacte");
+
+
 console.log("OK — analyse enrichie, validation de couverture, réanalyse isolée et reprise");
 
 console.log("OK — mise en corbeille, retour arrière, reprise et restauration");
 
 console.log("OK — sessions, limites, isolation, reprises, archivage et anciens questionnaires");
 
-async function testerInterface(kit = false) {
-  const html = fs.readFileSync(path.join(dossierProjet, kit ? "kit-test/Index.html" : "index.html"), "utf8");
+async function testerInterface(kit = false, preprodPath = null) {
+  const html = fs.readFileSync(preprodPath || path.join(dossierProjet, kit ? "kit-test/Index.html" : "index.html"), "utf8");
   const stockage = new Map();
   const fichiers = ["fractions-1", "fractions-2"].map(nom => new File(
     [Buffer.from(photo(nom), "base64")], nom + ".jpg", { type: "image/jpeg" }
@@ -642,7 +747,7 @@ async function testerInterface(kit = false) {
     };
     const contexte = vm.createContext({
       console, crypto, AbortController, navigator,
-      location: { pathname: "/test" },
+      location: { pathname: "/test", search: preprodPath ? "?analyse=1" : "" },
       addEventListener: evenements.addEventListener.bind(evenements),
       removeEventListener: evenements.removeEventListener.bind(evenements),
       setTimeout: (callback, delai) => {
@@ -709,7 +814,8 @@ async function testerInterface(kit = false) {
   }
 
   let page = navigateur();
-  if (kit) {
+  if (kit || preprodPath) {
+    if (preprodPath) assert.equal(page.lire("diagnosticAnalyse").hidden, false);
     await page.lire("listerCoursAnalyse").listeners.click();
     assert(page.lire("listeCoursAnalyse").children.length > 0);
     const ligne = page.lire("listeCoursAnalyse").children[0];
@@ -717,6 +823,15 @@ async function testerInterface(kit = false) {
     await ligne.children[2].onclick();
     assert.match(page.lire("messageAnalyse").textContent, /Analyse enregistrée/);
     assert.equal(requetes.length, compteur, "Un cours à jour n’est pas réanalysé");
+    await ligne.children[3].onclick();
+    assert.match(page.lire("messageAnalyse").textContent, /Banque enregistrée/);
+    assert.match(ligne.children[4].textContent, /4 question/);
+    assert.equal(requetes.length, compteur, "Le bouton vérifie une banque complète sans IA");
+    const autreLigne=page.lire("listeCoursAnalyse").children.find(l=>l.children[0].textContent==="Fractions");
+    assert(autreLigne);
+    await autreLigne.children[3].onclick();
+    assert.match(page.lire("messageAnalyse").textContent, /Banque enregistrée/);
+    assert.match(autreLigne.children[4].textContent, /2 question/);
   }
   page.lire("photosCours").files = fichiers;
   page.lire("photosCours").listeners.change();
@@ -862,7 +977,7 @@ async function testerInterface(kit = false) {
 
 }
 
-testerInterface().then(() => testerInterface(true)).catch(erreur => {
+testerInterface(false, process.env.TEST_PREPRODUCTION_HTML || null).then(() => testerInterface(true)).catch(erreur => {
   console.error(erreur);
   process.exitCode = 1;
 });

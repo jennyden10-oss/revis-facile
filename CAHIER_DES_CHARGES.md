@@ -2,7 +2,7 @@
 
 ## Étape 2 bis — Analyse détaillée des cours
 
-**Statut : développement et simulations réalisés ; validation pédagogique sur les cours réels de TEST à effectuer.**
+**Statut : validée sur les deux cours réels de TEST.** Volcans : 3 connaissances essentielles. Islam (quatre pages) : 30 connaissances, dont 25 essentielles. La matière peut être absente du résultat et des connaissances secondaires peuvent manquer ; les essais ne garantissent pas une lecture parfaite de tous les cours.
 
 - Analyser chaque page et chaque partie visible, y compris les informations portées par des documents visuels.
 - Décomposer les notions en connaissances élémentaires avec identifiant, importance, indice source et numéro de photo. Ne pas traiter des connaissances absentes ou illisibles.
@@ -17,7 +17,7 @@ Le schéma 3 conserve un inventaire par bloc de chaque photo. Chaque entrée a u
 
 ## Étape 3 V2 — Banque de questions
 
-**Statut : cadrage pédagogique validé. Son développement ne commencera qu'après la validation de l'étape 2 bis.**
+**Statut : banque initiale développée et testée par simulation ; validation Gemini réelle à effectuer sur TEST.**
 
 ### Finalité
 
@@ -51,6 +51,13 @@ La banque de questions doit permettre de créer progressivement plusieurs entra�
 - Enregistrer les éléments attendus de chaque réponse afin de permettre une correction précise, y compris lorsqu'une réponse est partiellement juste.
 - Enrichir la banque progressivement : la quantité de questions disponible ne doit pas obliger l'élève à tout traiter en une fois.
 
-### Hors périmètre de cette consigne
+### Mise en œuvre initiale
 
-Cette inscription au cahier des charges ne modifie ni la génération actuelle, ni le stockage, ni l'interface, ni les modes de révision. Ces évolutions seront conçues et validées dans une étape distincte, après l'étape 2 bis.
+- Une variante guidée et une variante autonome pour chaque connaissance essentielle interrogeable sans document, une question pour chaque connaissance complémentaire interrogeable. Les connaissances nécessitant un document sont signalées, non transformées en questions impossibles sans le cours.
+- Génération depuis l’analyse photo par photo enregistrée, sans rescanner ni renvoyer les photos. Jusqu’à cinq connaissances par appel Gemini ; six petits lots au maximum par clic. Seuls les objectifs manquants sont demandés à la reprise.
+- Banque JSON versionnée dans le dossier du cours, nommée selon l’identifiant du cours et l’empreinte de l’analyse. Les banques associées aux analyses précédentes sont conservées. Les quiz existants restent inchangés.
+- Panneau de diagnostic en TEST et préproduction explicite, invisible dans l’application ordinaire. Couverture, types et validation structurelle ; la qualité des questions, réponses et distracteurs reste à vérifier sur de vraies banques.
+
+### Hors périmètre de cette étape
+
+Les séances de découverte, d’entraînement et d’évaluation, le choix des séries sans redondances, les reprises ciblées, la correction partielle, le suivi des acquis et les récompenses ne sont pas encore implémentés. La banque initiale ne constitue pas un questionnaire à faire intégralement. L’interface de révision ordinaire reste inchangée.

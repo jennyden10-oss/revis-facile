@@ -115,7 +115,7 @@
 
 <details class="carte" id="diagnosticAnalyse">
   <summary>Test — Analyse pédagogique des cours</summary>
-  <p>Mettre à jour un cours archivé sans rescanner ses photos. Les questionnaires existants ne sont pas modifiés.</p>
+  <p>Mettre à jour un cours archivé ou constituer sa banque de questions sans rescanner ses photos. Les questionnaires existants ne sont pas modifiés.</p>
   <button type="button" id="listerCoursAnalyse">Afficher les cours archivés</button>
   <div id="listeCoursAnalyse"></div>
   <p id="messageAnalyse" role="status"></p>
@@ -646,6 +646,11 @@ const MESSAGES_LOT = {
   COURS_INTROUVABLE: "Ce cours archivé est introuvable.",
   COURS_AMBIGU: "Plusieurs dossiers correspondent au même cours. Vérifie les archives.",
   ANALYSE_INVALIDE: "L’analyse du cours est inutilisable. Réessaie la génération.",
+  BANQUE_ANALYSE_REQUISE: "Actualise d’abord l’analyse pédagogique photo par photo.",
+  BANQUE_INVALIDE: "La banque enregistrée est invalide. Vérifie le fichier dans Drive.",
+  BANQUE_EN_COURS: "La banque est encore en cours de création. Attends un instant puis réessaie.",
+  BANQUE_ANALYSE_MODIFIEE: "L’analyse a changé. Relance la création de la banque.",
+  BANQUE_GEMINI_INDISPONIBLE: "Gemini n’a pas fourni de nouvelles questions valides. Les lots précédents restent enregistrés. Réessaie.",
   GEMINI_NON_CONFIGURE: "La génération n’est pas encore configurée.",
   GEMINI_INDISPONIBLE: "Gemini n’a pas pu créer le questionnaire. Réessaie dans un instant.",
   DRIVE_NON_CONFIGURE: "Les dossiers de l’application ne sont pas configurés.",
@@ -679,7 +684,7 @@ async function appelerAvecDelai(action, parametres) {
   const interruption = new Promise((_, rejeter) => {
     horsLigne = () => rejeter(new Error(messageHorsLigne));
     window.addEventListener("offline", horsLigne);
-    const generation = action === "genererQuiz" || action === "analyserCours" || action === "reanalyserCours";
+    const generation = action === "genererQuiz" || action === "analyserCours" || action === "reanalyserCours" || action === "genererBanqueLot";
     minuterie = setTimeout(() => {
       rejeter(new Error(generation
         ? "La réponse tarde. L’analyse ou le questionnaire est peut-être encore en cours. Appuie sur Réessayer pour vérifier."
@@ -1054,9 +1059,59 @@ async function afficherCoursAnalyseTest() {
           boutonListe.disabled = false;
         }
       };
+      const boutonBanque = document.createElement("button");
+      boutonBanque.type = "button";
+      boutonBanque.textContent = "Créer / compléter la banque";
+      const statutBanque = document.createElement("span");
+      statutBanque.style.display = "block";
+      function montrerBanque(b) {
+        statutBanque.textContent = "Banque : " + b.nombreQuestions + " question(s), "
+          + b.connaissancesCouvertes + "/" + b.connaissancesTextuelles + " connaissances couvertes ; "
+          + b.essentiellesDeuxFormats + "/" + b.essentiellesTextuelles + " essentielles avec deux formats."
+          + " " + b.guidees + " guidées, " + b.autonomes + " autonomes."
+          + (b.visuellesNonInterrogeables ? " " + b.visuellesNonInterrogeables + " connaissances nécessitent un document." : "");
+        boutonBanque.textContent = b.complete ? "Vérifier la banque" : "Compléter la banque";
+      }
+      boutonBanque.onclick = async () => {
+        if (session !== courante || boutonBanque.disabled || boutonListe.disabled) return;
+        boutonBanque.disabled = true;
+        bouton.disabled = true;
+        boutonListe.disabled = true;
+        message.textContent = "Vérification de la banque de « " + cours.titre + " »…";
+        try {
+          let r = await appelerLot("etatBanque", { coursId: cours.id });
+          if (!r || session !== courante) return;
+          let b = r.banque;
+          montrerBanque(b);
+          // Maximum de six petits lots par clic. Une banque incomplète peut être
+          // complétée plus tard, sans refaire les questions déjà enregistrées.
+          for (let i=0; i<6 && !b.complete && session===courante; i++) {
+            message.textContent = "Création des questions… " + b.nombreQuestions + " enregistrée(s), "
+              + b.objectifsRestants + " objectif(s) restant(s).";
+            const avant = b.objectifsRestants;
+            r = await appelerLot("genererBanqueLot", { coursId: cours.id });
+            if (!r || session !== courante) return;
+            b = r.banque;
+            montrerBanque(b);
+            if (!b.complete && b.objectifsRestants >= avant) throw new Error("Le lot n’a pas avancé. Réessaie.");
+          }
+          if (session !== courante) return;
+          message.textContent = b.complete
+            ? "Banque enregistrée. " + (b.fichierNom || "Aucune question textuelle possible.")
+            : "Les questions déjà créées sont enregistrées. Appuie sur Compléter la banque pour poursuivre.";
+        } catch (erreur) {
+          if (session === courante) message.textContent = erreur.message;
+        } finally {
+          boutonBanque.disabled = false;
+          bouton.disabled = false;
+          boutonListe.disabled = false;
+        }
+      };
       ligne.appendChild(titre);
       ligne.appendChild(statut);
       ligne.appendChild(bouton);
+      ligne.appendChild(boutonBanque);
+      ligne.appendChild(statutBanque);
       zone.appendChild(ligne);
     }
   } catch (erreur) {
