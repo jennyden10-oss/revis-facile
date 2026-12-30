@@ -161,3 +161,10 @@ Les listes et réponses partielles reconnues localement donnent les mêmes déta
 ### Étape 8 — Intégration dans le paysage
 
 - Suite au retour visuel, compagnons et objets sélectionnés sont affichés directement devant le paysage, sans fond ni cadre, avec des silhouettes détourées WebP originales et une ombre douce. Les cartes de collection conservent leurs illustrations. Le paysage et les deux choix restent indépendants et personnalisables. Aucun changement de serveur, de récompenses, de navigation ni de données.
+
+## Installation définitive — départ à zéro
+
+- Nouveau projet Apps Script sur le compte Google secondaire et nouveaux dossiers Drive dédiés. L'installateur `installerProduction` ne réutilise ni les anciens dossiers ni ceux de TEST ; il refuse un projet déjà configuré, crée les trois dossiers vides et n'ajoute aucun quiz fictif. La première lecture de la collection démarre à zéro. Aucun effacement de données historiques.
+- Marqueur public de production sans données privées, adresse de déploiement à configurer avant la publication du site définitif. Secrets et clés uniquement dans Apps Script. Le projet TEST et le dépôt de préproduction restent disponibles.
+- Le téléphone cible est désormais un Galaxy S21. Conserver un APK à navigation verrouillée indépendant du navigateur afin de préserver les restrictions existantes. L'URL et l'identité de signature de l'APK seront vérifiées avant la distribution définitive.
+- Les simulations d'installation (nouveaux dossiers, refus de réutilisation, nouvelle session, aucune question ni récompense importée) et les régressions des deux transports passent. Déploiement réel et APK à effectuer après configuration.

@@ -1959,6 +1959,16 @@ function chargerQuiz_(id) {
 function doGet(e) {
   const parametres = e && e.parameter ? e.parameter : {};
 
+  // Marqueur public, sans données privées, pour éviter de relier le site
+  // définitif au serveur de préproduction par erreur.
+  if (parametres.production === "verifier") {
+    const props = PropertiesService.getScriptProperties();
+    const pret = props.getProperty("REVIS_FACILE_PRODUCTION") === "oui" &&
+      !props.getProperty("REVIS_FACILE_PREPRODUCTION") &&
+      ["DOSSIER_COURS", "DOSSIER_QUIZ", "DOSSIER_TRAITES"].every(cle => props.getProperty(cle));
+    return reponseJson_({ environnement: pret ? "revis-facile-production-v1" : null });
+  }
+
   // Test de connexion sans accès aux données.
   if (parametres.test === "connexion") {
     return ContentService
@@ -3147,4 +3157,69 @@ function lireQuizCorrespondant_(fichier, id) {
   }
   return quiz?.id === id && typeof quiz.titre === "string" && Array.isArray(quiz.questions)
     ? quiz : null;
+}
+
+// À exécuter une fois dans l’éditeur d’un tout nouveau projet de production.
+// L’ancienne production et les dossiers TEST ne sont jamais ouverts ni modifiés.
+function installerProduction() {
+  if (ScriptApp.getService().getUrl()) {
+    throw new Error("Installer dans un nouveau projet avant le déploiement.");
+  }
+  return avecVerrouSessions_(props => {
+    configurationSessions_(props);
+    if (!String(props.getProperty("GEMINI_API_KEY") || "").trim()) {
+      throw new Error("La propriété GEMINI_API_KEY est manquante.");
+    }
+    const clesDossiers = ["DOSSIER_COURS", "DOSSIER_QUIZ", "DOSSIER_TRAITES"];
+    if (props.getProperty("REVIS_FACILE_PRODUCTION") === "oui") {
+      Logger.log("Ce projet est déjà installé. Aucun dossier n’a été modifié.");
+      return;
+    }
+    const autorisees = ["CODE_ACCES", "SESSION_SECRET", "GEMINI_API_KEY", "PRODUCTION_RACINE_ID"];
+    if (props.getKeys().some(cle => !autorisees.includes(cle))) {
+      throw new Error("Ce projet possède déjà une configuration. Crée un nouveau projet distinct de TEST et de l’ancienne version.");
+    }
+    const nomRacine = "Révis’Facile — Production";
+    let racine;
+    const idRacine = props.getProperty("PRODUCTION_RACINE_ID");
+    if (idRacine) {
+      racine = DriveApp.getFolderById(idRacine);
+      if (racine.isTrashed() || racine.getName() !== nomRacine) {
+        throw new Error("Le dossier créé pour l’installation est introuvable.");
+      }
+    } else {
+      // Ne jamais rechercher ou réutiliser un dossier existant par son nom.
+      racine = DriveApp.createFolder(nomRacine);
+      props.setProperty("PRODUCTION_RACINE_ID", racine.getId());
+    }
+    const noms = ["Cours à traiter", "Questionnaires", "Archives"];
+    const actifs = iterateur => {
+      const liste = [];
+      while (iterateur.hasNext()) {
+        const element = iterateur.next();
+        if (!element.isTrashed()) liste.push(element);
+      }
+      return liste;
+    };
+    if (actifs(racine.getFiles()).length ||
+        actifs(racine.getFolders()).some(d => !noms.includes(d.getName()))) {
+      throw new Error("Le dossier d’installation n’est pas vide. Aucun fichier ne sera effacé.");
+    }
+    const enfants = noms.map(nom => {
+      const presents = actifs(racine.getFoldersByName(nom));
+      if (presents.length > 1) throw new Error("Sous-dossier ambigu : " + nom);
+      const enfant = presents[0] || racine.createFolder(nom);
+      if (actifs(enfant.getFiles()).length || actifs(enfant.getFolders()).length) {
+        throw new Error("Un sous-dossier contient déjà des données. Aucun fichier ne sera effacé.");
+      }
+      return enfant;
+    });
+    props.setProperties({
+      [clesDossiers[0]]: enfants[0].getId(),
+      [clesDossiers[1]]: enfants[1].getId(),
+      [clesDossiers[2]]: enfants[2].getId(),
+      REVIS_FACILE_PRODUCTION: "oui"
+    });
+    Logger.log("Installation terminée : les trois dossiers sont vides et la collection démarrera à zéro.");
+  });
 }

@@ -143,10 +143,13 @@ function environnement() {
   const contexte = vm.createContext({
     console: { error() {}, warn() {} },
     Logger: { log() {} },
-    DriveApp: { getFolderById: id => dossiers.get(id), getFileById: id => fichiersDrive.get(id) },
+    DriveApp: { getFolderById: id => dossiers.get(id), getFileById: id => fichiersDrive.get(id),
+      createFolder: nom => dossier(crypto.randomUUID(), nom) },
+    ScriptApp: { getService: () => ({ getUrl: () => pannes.dejaDeployee ? "https://example.test/exec" : null }) },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: cle => props.get(cle) ?? null,
       setProperty: (cle, valeur) => props.set(cle, valeur),
+      setProperties: valeurs => { for (const [cle, valeur] of Object.entries(valeurs)) props.set(cle,valeur); },
       deleteProperty: cle => props.delete(cle),
       getProperties: () => Object.fromEntries(props),
       getKeys: () => [...props.keys()]
@@ -235,6 +238,40 @@ function environnement() {
     appeler, dossiers, entree, quiz, archives, pannes, requetes, corrections, cache, props, contexte,
     simulerPendantGemini: callback => { pendantGemini = callback; }
   };
+}
+
+// Installation dans un nouveau projet, sans réutiliser les anciens dossiers.
+if (process.env.TEST_SERVEUR_KIT !== "1") {
+  const installation = environnement();
+  const cfg = installation.props;
+  const nombreAvant = installation.dossiers.size;
+  assert.throws(() => installation.contexte.installerProduction(), /déjà une configuration/);
+  assert.equal(installation.dossiers.size, nombreAvant);
+  for (const cle of ["DOSSIER_COURS","DOSSIER_QUIZ","DOSSIER_TRAITES","REVIS_FACILE_PREPRODUCTION"]) cfg.delete(cle);
+  const cleGemini = cfg.get("GEMINI_API_KEY");
+  cfg.delete("GEMINI_API_KEY");
+  assert.throws(() => installation.contexte.installerProduction(), /GEMINI_API_KEY/);
+  cfg.set("GEMINI_API_KEY",cleGemini);
+  installation.pannes.dejaDeployee=true;
+  assert.throws(() => installation.contexte.installerProduction(), /avant le déploiement/);
+  installation.pannes.dejaDeployee=false;
+  installation.contexte.installerProduction();
+  assert.equal(installation.dossiers.size,nombreAvant+4);
+  const ids = ["DOSSIER_COURS","DOSSIER_QUIZ","DOSSIER_TRAITES"].map(cle=>cfg.get(cle));
+  assert.equal(new Set(ids).size,3);
+  assert(ids.every(id=>!["entree","quiz","archives"].includes(id)));
+  assert(ids.every(id=>!installation.dossiers.get(id).getFiles().hasNext()));
+  assert.equal(JSON.parse(installation.contexte.doGet({parameter:{production:"verifier"}}).getContent()).environnement,"revis-facile-production-v1");
+  installation.contexte.installerProduction();
+  assert.equal(installation.dossiers.size,nombreAvant+4);
+  const session=installation.appeler("connexion",{codeAcces:"code fictif"});
+  assert(session.succes);
+  assert.deepEqual(installation.appeler("listerCoursAnalyse",{jeton:session.jeton}).cours,[]);
+  assert.deepEqual(installation.appeler("listerQuiz",{jeton:session.jeton}).questionnaires,[]);
+  const collection=installation.appeler("collectionFamille",{jeton:session.jeton}).collection;
+  assert.equal(collection.gouttes,0);
+  assert.equal(collection.catalogue.filter(e=>e.debloque).length,3);
+  console.log("OK — installation production séparée, dossiers vides, refus de réinstallation et collection à zéro");
 }
 
 const { appeler, dossiers, entree, quiz, archives, pannes, requetes, corrections, cache, props, contexte, simulerPendantGemini } = environnement();
