@@ -51,6 +51,7 @@ function environnement() {
       createFile: (source, texte, mime) => {
         let blob = typeof source === "string" ? creerBlob(Buffer.from(texte), mime, source) : source;
         let nomFichier = typeof source === "string" ? source : source.nom;
+        if (nomFichier.startsWith("Tentative_") && pannes.tentativeAvantCreation) throw new Error("Écriture interrompue");
         let parentFichier = contenu;
         const fichierId = crypto.randomUUID();
         let fichierEnCorbeille = false;
@@ -82,6 +83,7 @@ function environnement() {
         };
         fichiersDrive.set(fichierId, fichier);
         contenu.fichiers.push(fichier);
+        if (nomFichier.startsWith("Tentative_") && pannes.tentativeApresCreation) throw new Error("Réponse Drive perdue");
         if (pannes.apresCreationPhoto && mime === undefined) throw new Error("Réponse Drive interrompue");
         return fichier;
       }
@@ -152,7 +154,7 @@ function environnement() {
     Utilities: {
       DigestAlgorithm: { SHA_256: "sha256" },
       computeHmacSha256Signature: (texte, secret) => crypto.createHmac("sha256", secret).update(texte).digest(),
-      computeDigest: (_, octets) => crypto.createHash("sha256").update(octets).digest(),
+      computeDigest: (_, octets) => Array.from(crypto.createHash("sha256").update(typeof octets === "string" ? octets : Buffer.from(octets)).digest()),
       base64EncodeWebSafe: octets => Buffer.from(octets).toString("base64url"),
       base64Encode: octets => Buffer.from(octets).toString("base64"),
       base64Decode: texte => Buffer.from(texte, "base64"),
@@ -909,6 +911,64 @@ assert.throws(()=>contexte.interpreterCorrectionSeance_({criteres:[{attendu:"Ast
 pannes.correctionStructuree=null;
 console.log("OK — critères indépendants, preuves issues de la réponse, omissions et contresens distingués");
 
+// Étape 5 : stockage de séances complètes, résultat recalculé et historique.
+const sauvegarder = (planTentative,reponses,extra={}) => appeler("enregistrerTentative",{jeton,planTentative,reponses,...extra});
+const progression = (coursId=cours.id,token=jeton) => appeler("progressionCours",{jeton:token,coursId});
+const planTest = seance(cours.id,"entrainement").quiz;
+const guideeTest = planTest.questions.find(estGuidee), autonomeTest = planTest.questions.find(q=>!estGuidee(q));
+const bonneReponse = q => estGuidee(q) ? {questionId:q.id,choix:q.correctes.map(i=>q.choix[i])}
+  : {questionId:q.id,reponse:q.reponsesAcceptees[0]};
+const fausseGuidee = {questionId:guideeTest.id,choix:[guideeTest.choix.find((_,i)=>!guideeTest.correctes.includes(i))]};
+const textePartiel = "Réponse différente, même idée.";
+pannes.correctionStructuree = correctionPartielleFictive(textePartiel);
+const recuPartiel = corrigerSeance({questionId:autonomeTest.id, reponse:textePartiel,planTentative:planTest.planTentative});
+pannes.correctionStructuree = null;
+assert(recuPartiel.succes && recuPartiel.partielle && recuPartiel.recu,JSON.stringify(recuPartiel));
+const initialesFausses = planTest.questions.map(q=>estGuidee(q)?fausseGuidee:
+  {questionId:q.id,reponse:textePartiel,recu:recuPartiel.recu});
+const reprisesTest = planTest.questions.map(q=>bonneReponse(planTest.reprises.find(r=>r.questionId===q.id).variante));
+const reponsesTest = [...initialesFausses,...reprisesTest];
+const nbCorrectionsSauvegarde = corrections.length;
+assert.equal(progression(cours.id,"invalide").erreur,"SESSION_INVALIDE");
+assert.equal(sauvegarder(planTest.planTentative,reponsesTest,{jeton:"invalide"}).erreur,"SESSION_INVALIDE");
+assert.equal(sauvegarder({...planTest.planTentative,contenu:planTest.planTentative.contenu.replace('"entrainement"','"evaluation"')},reponsesTest).erreur,"TENTATIVE_INVALIDE");
+assert.equal(sauvegarder(planTest.planTentative,reponsesTest.slice(0,-1)).erreur,"TENTATIVE_INCOMPLETE");
+const modifiees = reponsesTest.map(r=>r.recu?{...r,reponse:"Autre réponse"}:r);
+assert.equal(sauvegarder(planTest.planTentative,modifiees).erreur,"TENTATIVE_INVALIDE");
+assert.equal(sauvegarder(planTest.planTentative,reponsesTest.map(r=>r.recu?{...r,recu:null}:r)).erreur,"TENTATIVE_INCOMPLETE");
+const autrePlan = seance(cours.id,"entrainement").quiz;
+assert.throws(()=>contexte.correctionDepuisRecu_(JSON.parse(autrePlan.planTentative.contenu),autonomeTest.id,textePartiel,recuPartiel.recu),/TENTATIVE_INVALIDE/);
+assert.equal(progression().progression.nombreTentatives,0);
+pannes.tentativeAvantCreation=true;
+assert.equal(sauvegarder(planTest.planTentative,reponsesTest).erreur,"SAUVEGARDE_TENTATIVE_INTERROMPUE");
+pannes.tentativeAvantCreation=false;
+assert.equal(progression().progression.nombreTentatives,0);
+pannes.tentativeApresCreation=true;
+assert.equal(sauvegarder(planTest.planTentative,reponsesTest).erreur,"SAUVEGARDE_TENTATIVE_INTERROMPUE");
+pannes.tentativeApresCreation=false;
+const confirme = sauvegarder(planTest.planTentative,reponsesTest,{score:{correctes:999,total:2}});
+assert(confirme.succes && confirme.dejaEnregistree);
+assert.deepEqual(confirme.resultat.score,{total:2,correctes:0,partielles:1});
+assert.deepEqual(confirme.resultat.reprises,{total:2,correctes:2,partielles:0});
+assert.deepEqual(sauvegarder(planTest.planTentative,[]).resultat,confirme.resultat);
+assert.equal(progression().progression.nombreTentatives,1);
+assert.deepEqual(progression().progression.synthese,{total:2,autonomie:0,consolider:2,revoir:0,nouveau:0});
+const planAutonomie=seance(cours.id,"evaluation").quiz;
+const resultatAutonomie=sauvegarder(planAutonomie.planTentative,planAutonomie.questions.map(bonneReponse));
+assert(resultatAutonomie.succes && !resultatAutonomie.dejaEnregistree);
+assert.equal(resultatAutonomie.resultat.score.correctes,2);
+assert.equal(progression().progression.nombreTentatives,2);
+assert(progression().progression.synthese.autonomie>0);
+assert.equal(progression(denseCoursId).progression.nombreTentatives,0);
+assert.equal(corrections.length,nbCorrectionsSauvegarde,"Ni la sauvegarde ni la progression n'appellent Gemini");
+assert.equal(quiz.fichiers.length,fichiersAvantSeances);
+const dossiersEssaiCours=contexte.coursArchive_(contexte.PropertiesService.getScriptProperties(),cours.id).dossier;
+const historiqueEssai=contexte.lireTentativesCours_(dossiersEssaiCours,cours.id).tentatives;
+assert.equal(historiqueEssai.length,2);
+const nouvelleAnalyse = contexte.calculerProgressionCours_(contexte.contexteSeance_(cours.id).connaissances,historiqueEssai,"a".repeat(64));
+assert.equal(nouvelleAnalyse.synthese.nouveau,2,"Ne pas mélanger deux analyses");
+console.log("OK — plans et reçus signés, réponse Unicode, sauvegarde idempotente, échecs Drive, scores et acquis");
+
 
 
 
@@ -932,6 +992,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   let corrigerSansReponse = true;
   let preparerSeanceSansReponse = false;
   let corrigerSeanceSansReponse = false;
+  let sauvegarderSansReponse = false;
   let dernierLot;
   let appelSuspendu;
   const envoyees = [];
@@ -983,7 +1044,8 @@ async function testerInterface(kit = false, preprodPath = null) {
           data.action === "chargerQuiz" && ouvrirSansReponse ||
           data.action === "verifierReponse" && corrigerSansReponse ||
           data.action === "preparerSeance" && preparerSeanceSansReponse ||
-          data.action === "corrigerReponseSeance" && corrigerSeanceSansReponse) {
+          data.action === "corrigerReponseSeance" && corrigerSeanceSansReponse ||
+          data.action === "enregistrerTentative" && sauvegarderSansReponse) {
         return new Promise(resolve => {
           appelSuspendu = { action: data.action, signal, terminer: () => resolve(resultat) };
         });
@@ -1011,6 +1073,8 @@ async function testerInterface(kit = false, preprodPath = null) {
         }
       },
       localStorage: {
+        get length() { return stockage.size; },
+        key: i => [...stockage.keys()][i] ?? null,
         getItem: cle => stockage.get(cle) ?? null,
         setItem: (cle, valeur) => stockage.set(cle, valeur),
         removeItem: cle => stockage.delete(cle)
@@ -1224,6 +1288,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   const ligneCours = page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===cours.id);
   assert(ligneCours && !ligneCours.children[0].disabled);
   ligneCours.children[0].onclick();
+  await new Promise(setImmediate); // laisser finir le chargement de la progression
   assert.equal(page.lire("accueilRevision").hidden,true);
   assert.equal(page.lire("choixModeRevision").hidden,false);
   preparerSeanceSansReponse = true;
@@ -1275,6 +1340,9 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert.equal(enCours.questions.length,4);
   await corriger();
   assert.match(page.lire("progressionQuiz").textContent,/Reprise 1 sur 2/);
+  const nombreAvantSauvegarde=progression().progression.nombreTentatives;
+  sauvegarderSansReponse=true;
+  appelSuspendu=null;
   for (let i=2;i<4;i++) {
     const q=enCours.questions[i];
     if(estGuidee(q)) page.lire("reponsesQuiz").children[q.correctes[0]].onclick();
@@ -1283,8 +1351,26 @@ async function testerInterface(kit = false, preprodPath = null) {
   }
   assert.equal(page.lire("scoreFinalQuiz").textContent,"0 / 2");
   assert(page.lire("detailResultatQuiz").children.some(p=>/reprise réussies : 2 \/ 2/.test(p.textContent)));
-  page.contexte.retourDepuisQuiz();
+  const sauvegardeSuspendue=await attendreAppel("enregistrerTentative");
+  assert([...stockage.keys()].some(k=>k.endsWith(":tentative:"+enCours.id)));
+  assert.equal(progression().progression.nombreTentatives,nombreAvantSauvegarde+1);
+  expirerRequete();
+  await new Promise(setImmediate);
+  assert.match(page.lire("messageSauvegardeQuiz").textContent,/temps|interrompu/i);
+  assert.equal(page.lire("reessayerSauvegardeQuiz").hidden,false);
+  // Fermeture et nouvelle instance du navigateur : même file locale,
+  // la première sauvegarde avait réussi mais son accusé était perdu.
+  sauvegarderSansReponse=false;
+  page=navigateur();
+  await new Promise(setImmediate);
+  assert.equal(stockage.size,1);
+  assert.equal(progression().progression.nombreTentatives,nombreAvantSauvegarde+1);
+  sauvegardeSuspendue.terminer();
+  await page.contexte.afficherCoursRevision();
+  page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===cours.id).children[0].onclick();
+  await new Promise(setImmediate);
   assert.equal(page.lire("choixModeRevision").hidden,false);
+  assert(page.lire("listeHistoriqueCours").children.some(p=>/0\/2.*reprises 2\/2/.test(p.textContent)));
   await page.contexte.lancerSeance("evaluation");
   assert.equal(page.contexte.quizEnCours.mode,"evaluation");
   page.contexte.retourDepuisQuiz();
@@ -1292,6 +1378,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert(page.contexte.quizEnCours.questions.every(estGuidee));
   page.contexte.retourDepuisQuiz();
   // Quitter pendant une requête : une réponse tardive n'ouvre pas le quiz.
+  await new Promise(setImmediate);
   preparerSeanceSansReponse=true;appelSuspendu=null;
   const lancementQuitte=page.contexte.lancerSeance("decouverte");
   const tardive=await attendreAppel("preparerSeance");
@@ -1300,7 +1387,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert.equal(page.contexte.quizEnCours,null);
   assert.equal(page.lire("accueilRevision").hidden,false);
   assert.equal(page.lire("zoneQuiz").hidden,true);
-  console.log("OK — navigation des trois modes, délai, deux reprises et score non gonflé");
+  console.log("OK — navigation des trois modes, délai, deux reprises, score non gonflé, sauvegarde reprise après rechargement");
 
   assert.equal(stockage.size, 1, "Seule la session reste après un succès");
   console.log("OK — coupure, validation, renommage et suppression (" + (kit ? "kit Apps Script" : "fetch") + ")");

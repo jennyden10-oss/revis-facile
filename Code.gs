@@ -1356,13 +1356,302 @@ function contexteSeance_(coursId) {
   return ctx;
 }
 
+// Étape 5 : une tentative complète, immuable, par identifiant de séance.
+// Les plans et les corrections sémantiques sont signés côté serveur. Les
+// réponses locales sont corrigées de nouveau lors de l'enregistrement,
+// sans appel IA, pour ne jamais accepter un score fourni par le navigateur.
+const SCHEMA_TENTATIVE = 1;
+const NOM_DOSSIER_TENTATIVES = "Tentatives";
+const MODES_LIMITES_TENTATIVE = {decouverte:8, entrainement:12, evaluation:20};
+
+function signerObjetTentative_(type, objet) {
+  // Sérialisation ASCII sans perte des caractères Unicode : le calcul HMAC
+  // ne dépend ainsi pas de l'encodage par défaut d'Apps Script.
+  const contenu = JSON.stringify(objet).replace(/[^\x00-\x7f]/g, c =>
+    "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  const secret = configurationSessions_(PropertiesService.getScriptProperties()).secret;
+  return { contenu, signature: signatureSession_("revis-facile:" + type + ":v1:" + contenu, secret) };
+}
+
+function lireObjetTentativeSigne_(type, enveloppe, limite) {
+  if (!enveloppe || typeof enveloppe.contenu !== "string" ||
+      !enveloppe.contenu.length || enveloppe.contenu.length > limite ||
+      /[^\x00-\x7f]/.test(enveloppe.contenu) ||
+      typeof enveloppe.signature !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(enveloppe.signature)) {
+    throw erreurLot_("TENTATIVE_INVALIDE");
+  }
+  const secret = configurationSessions_(PropertiesService.getScriptProperties()).secret;
+  if (signatureSession_("revis-facile:" + type + ":v1:" + enveloppe.contenu, secret) !== enveloppe.signature) {
+    throw erreurLot_("TENTATIVE_INVALIDE");
+  }
+  try { return JSON.parse(enveloppe.contenu); }
+  catch (e) { throw erreurLot_("TENTATIVE_INVALIDE"); }
+}
+
+function questionIdTentativeValide_(id) { return typeof id === "string" && /^q-[a-f0-9]{32}$/.test(id); }
+
+function lirePlanTentative_(enveloppe) {
+  const p = lireObjetTentativeSigne_("plan", enveloppe, 24000);
+  if (!p || p.schema !== SCHEMA_TENTATIVE || !idCoursValide_(p.id) || !idCoursValide_(p.coursId) ||
+      !/^[a-f0-9]{64}$/.test(p.empreinteAnalyse || "") || !MODES_REVISION.includes(p.mode) ||
+      !Number.isSafeInteger(p.creeA) || p.creeA <= 0 ||
+      !Array.isArray(p.questions) || !p.questions.length || p.questions.length > MODES_LIMITES_TENTATIVE[p.mode] ||
+      p.questions.some(id => !questionIdTentativeValide_(id)) || new Set(p.questions).size !== p.questions.length ||
+      !Array.isArray(p.reprises) || p.reprises.length > p.questions.length ||
+      (p.mode !== "entrainement" && p.reprises.length) ||
+      p.reprises.some(r => !r || !p.questions.includes(r.questionId) || !questionIdTentativeValide_(r.varianteId) ||
+        p.questions.includes(r.varianteId)) ||
+      new Set(p.reprises.map(r => r.questionId)).size !== p.reprises.length ||
+      new Set(p.reprises.map(r => r.varianteId)).size !== p.reprises.length) {
+    throw erreurLot_("TENTATIVE_INVALIDE");
+  }
+  return p;
+}
+
+function planPourSerie_(quiz) {
+  return signerObjetTentative_("plan", {
+    schema: SCHEMA_TENTATIVE, id: quiz.id, coursId: quiz.coursId, empreinteAnalyse: quiz.empreinteAnalyse,
+    mode: quiz.mode, creeA: Date.now(), questions: quiz.questions.map(q => q.id),
+    reprises: quiz.reprises.map(r => ({questionId:r.questionId,varianteId:r.variante.id}))
+  });
+}
+
+function verifierPlanCorrection_(donnees) {
+  if (!donnees.planTentative) return null; // ancienne interface : correction sans persistance
+  const p = lirePlanTentative_(donnees.planTentative);
+  if (p.coursId !== donnees.coursId || p.empreinteAnalyse !== donnees.empreinteAnalyse ||
+      (!p.questions.includes(donnees.questionId) && !p.reprises.some(r => r.varianteId === donnees.questionId))) {
+    throw erreurLot_("TENTATIVE_INVALIDE");
+  }
+  return p;
+}
+
+function retournerCorrectionTentative_(plan, questionId, reponse, correction) {
+  if (!plan) return correction;
+  return { ...correction, recu: signerObjetTentative_("correction", {
+    tentativeId: plan.id, questionId, reponse, correction
+  }) };
+}
+
+function correctionDepuisRecu_(plan, questionId, reponse, recu) {
+  const r = lireObjetTentativeSigne_("correction", recu, 36000);
+  if (!r || r.tentativeId !== plan.id || r.questionId !== questionId || r.reponse !== reponse ||
+      typeof r.correction?.correcte !== "boolean" || typeof r.correction.partielle !== "boolean" ||
+      (r.correction.correcte && r.correction.partielle)) throw erreurLot_("TENTATIVE_INVALIDE");
+  return r.correction;
+}
+
+function dossierTentativesCours_(dossier, creer = false) {
+  const dossiers = dossier.getFoldersByName(NOM_DOSSIER_TENTATIVES);
+  let resultat = null;
+  while (dossiers.hasNext()) {
+    const d = dossiers.next();
+    if (d.isTrashed()) continue;
+    if (resultat) throw erreurLot_("TENTATIVES_AMBIGUES");
+    resultat = d;
+  }
+  return resultat || (creer ? dossier.createFolder(NOM_DOSSIER_TENTATIVES) : null);
+}
+function nomFichierTentative_(id) { return "Tentative_" + id + ".json"; }
+
+function lireFichierTentative_(fichier, coursId) {
+  try {
+    const t = JSON.parse(fichier.getBlob().getDataAsString("UTF-8"));
+    if (!t || t.schema !== SCHEMA_TENTATIVE || t.type !== "tentative-revision" ||
+        t.coursId !== coursId || !idCoursValide_(t.id) || fichier.getName() !== nomFichierTentative_(t.id) ||
+        !MODES_REVISION.includes(t.mode) || !/^[a-f0-9]{64}$/.test(t.empreinteAnalyse || "") ||
+        !Number.isFinite(Date.parse(t.enregistreeLe)) || !Array.isArray(t.reponses) || !t.reponses.length ||
+        t.reponses.length > 23 || t.reponses.every(r => r?.reprise) ||
+        new Set(t.reponses.map(r => r?.questionId)).size !== t.reponses.length ||
+        t.reponses.some(r => !r || !questionIdTentativeValide_(r.questionId) ||
+          typeof r.principaleId !== "string" || typeof r.correcte !== "boolean" || typeof r.partielle !== "boolean" ||
+          (r.correcte && r.partielle) || typeof r.reprise !== "boolean" ||
+          !["qcm","multiple","vrai_faux","trou","court"].includes(r.type))) throw new Error("Tentative invalide");
+    return t;
+  } catch (e) { throw erreurLot_("TENTATIVE_INVALIDE"); }
+}
+
+function chercherTentative_(dossier, coursId, id) {
+  if (!dossier) return null;
+  const fichiers = dossier.getFilesByName(nomFichierTentative_(id));
+  let t = null;
+  while (fichiers.hasNext()) {
+    const f = fichiers.next();
+    if (f.isTrashed()) continue;
+    if (t) throw erreurLot_("TENTATIVES_AMBIGUES");
+    t = lireFichierTentative_(f, coursId);
+  }
+  return t;
+}
+
+function lireTentativesCours_(dossier, coursId) {
+  const archive = dossierTentativesCours_(dossier);
+  const tentatives = [], ids = new Set();
+  let ignorees = 0;
+  if (archive) {
+    const fichiers = archive.getFiles();
+    while (fichiers.hasNext()) {
+      const fichier = fichiers.next();
+      if (fichier.isTrashed() || !/^Tentative_[a-f0-9-]{36}\.json$/.test(fichier.getName())) continue;
+      try {
+        const t = lireFichierTentative_(fichier, coursId);
+        if (ids.has(t.id)) { ignorees++; continue; }
+        ids.add(t.id); tentatives.push(t);
+      } catch (e) { ignorees++; }
+    }
+  }
+  tentatives.sort((a,b) => Date.parse(a.enregistreeLe) - Date.parse(b.enregistreeLe) || a.id.localeCompare(b.id));
+  return { tentatives, ignorees };
+}
+
+function compterReponsesTentative_(reponses) {
+  return { total: reponses.length, correctes: reponses.filter(r => r.correcte).length,
+    partielles: reponses.filter(r => r.partielle).length };
+}
+function resumeTentative_(t) {
+  return { id:t.id, coursId:t.coursId, mode:t.mode, empreinteAnalyse:t.empreinteAnalyse,
+    enregistreeLe:t.enregistreeLe,
+    score:compterReponsesTentative_(t.reponses.filter(r => !r.reprise)),
+    reprises:compterReponsesTentative_(t.reponses.filter(r => r.reprise))
+  };
+}
+
+function evaluerReponseTentative_(plan, q, r, reprise) {
+  if (!r || r.questionId !== q.id) throw erreurLot_("TENTATIVE_INCOMPLETE");
+  let correction, reponse;
+  if (formatBanque_(q.type) === "guidee") {
+    if (!Array.isArray(r.choix) || !r.choix.length || r.choix.length > q.choix.length ||
+        (q.type !== "multiple" && r.choix.length !== 1) ||
+        new Set(r.choix).size !== r.choix.length || r.choix.some(v => typeof v !== "string" || !q.choix.includes(v))) {
+      throw erreurLot_("TENTATIVE_INVALIDE");
+    }
+    const bonnes = q.correctes.map(i => q.choix[i]);
+    correction = {correcte:r.choix.length === bonnes.length && bonnes.every(v => r.choix.includes(v)),partielle:false};
+    reponse = r.choix.slice();
+  } else {
+    if (typeof r.reponse !== "string" || !r.reponse.trim() || r.reponse.length > 600) throw erreurLot_("TENTATIVE_INVALIDE");
+    reponse = r.reponse;
+    correction = r.recu ? correctionDepuisRecu_(plan,q.id,reponse,r.recu) : evaluerReponseLocaleSeance_(q,reponse);
+    if (!correction) throw erreurLot_("TENTATIVE_INCOMPLETE");
+  }
+  return { questionId:q.id, principaleId:q.principaleId, connaissancesIds:q.connaissancesIds,
+    question:q.question, type:q.type, niveau:q.niveau, operation:q.operation, reprise,
+    reponse, correcte:correction.correcte, partielle:correction.partielle,
+    ...(correction.detail ? {detail:correction.detail} : {})
+  };
+}
+
+function reconstituerTentative_(plan, banque, reponses) {
+  if (!Array.isArray(reponses) || reponses.length < plan.questions.length || reponses.length > plan.questions.length + 3) {
+    throw erreurLot_("TENTATIVE_INCOMPLETE");
+  }
+  const parId = new Map(banque.questions.map(q => [q.id,q]));
+  const resultat = [], reprises = [];
+  for (const [i,id] of plan.questions.entries()) {
+    const q = parId.get(id);
+    if (!q) throw erreurLot_("SEANCE_MODIFIEE");
+    const r = evaluerReponseTentative_(plan,q,reponses[i],false);
+    resultat.push(r);
+    const variante = plan.reprises.find(v => v.questionId === id)?.varianteId;
+    if (!r.correcte && variante && reprises.length < 3 && !reprises.includes(variante)) reprises.push(variante);
+  }
+  if (reponses.length !== plan.questions.length + reprises.length) throw erreurLot_("TENTATIVE_INCOMPLETE");
+  for (const [i,id] of reprises.entries()) {
+    const q = parId.get(id);
+    if (!q) throw erreurLot_("SEANCE_MODIFIEE");
+    resultat.push(evaluerReponseTentative_(plan,q,reponses[plan.questions.length+i],true));
+  }
+  return resultat;
+}
+
+function enregistrerTentative_(donnees) {
+  const plan = lirePlanTentative_(donnees.planTentative);
+  return avecVerrouSessions_(props => {
+    const { dossier } = coursArchive_(props,plan.coursId);
+    let archive = dossierTentativesCours_(dossier);
+    const existante = chercherTentative_(archive,plan.coursId,plan.id);
+    // Une réponse réseau perdue ne peut ni réécrire ni doubler un résultat.
+    if (existante) {
+      if (existante.signaturePlan !== donnees.planTentative.signature) throw erreurLot_("TENTATIVE_INVALIDE");
+      return { resultat:resumeTentative_(existante),dejaEnregistree:true };
+    }
+    if (plan.creeA > Date.now() || Date.now() - plan.creeA > DUREE_SESSION_MS) throw erreurLot_("TENTATIVE_EXPIREE");
+    const ctx = contexteSeance_(plan.coursId);
+    if (ctx.empreinte !== plan.empreinteAnalyse) throw erreurLot_("SEANCE_MODIFIEE");
+    const reponses = reconstituerTentative_(plan,ctx.banque,donnees.reponses);
+    const tentative = {schema:SCHEMA_TENTATIVE,type:"tentative-revision",
+      id:plan.id,coursId:plan.coursId,titreCours:ctx.manifeste.cours.titre,
+      empreinteAnalyse:plan.empreinteAnalyse,mode:plan.mode,commenceeLe:new Date(plan.creeA).toISOString(),
+      enregistreeLe:new Date().toISOString(),signaturePlan:donnees.planTentative.signature,reponses};
+    const resultat = resumeTentative_(tentative);
+    tentative.score = resultat.score; tentative.reprises = resultat.reprises;
+    try {
+      archive = archive || dossierTentativesCours_(dossier,true);
+      archive.createFile(nomFichierTentative_(plan.id),JSON.stringify(tentative),"application/json");
+    } catch (e) { throw erreurLot_("SAUVEGARDE_TENTATIVE_INTERROMPUE"); }
+    return {resultat,dejaEnregistree:false};
+  });
+}
+
+function calculerProgressionCours_(connaissances, tentatives, empreinte) {
+  // Une reconnaissance guidée ou une réussite juste après la correction
+  // n'est pas assimilée à une réussite autonome indépendante.
+  const suivi = new Map(connaissances.filter(c => c.supportVisuel !== "necessaire").map(c => [c.id, {
+    id:c.id, notion:c.notion, questionCible:c.questionCible, importance:c.importance,
+    statut:"nouveau", tentatives:0, reussitesAutonomes:0, dernierResultat:null
+  }]));
+  for (const t of tentatives) {
+    if (t.empreinteAnalyse !== empreinte) continue;
+    for (const r of t.reponses) {
+      // Ne pas créditer automatiquement toutes les connaissances d'appui.
+      const c = suivi.get(r.principaleId);
+      if (!c) continue;
+      c.tentatives++;
+      c.dernierResultat = r.correcte ? "correcte" : r.partielle ? "partielle" : "incorrecte";
+      if (!r.correcte) c.statut = "revoir";
+      else if (!r.reprise && formatBanque_(r.type) === "autonome") {
+        c.statut = "autonomie"; c.reussitesAutonomes++;
+      } else if (c.statut !== "autonomie") c.statut = "consolider";
+    }
+  }
+  const liste = [...suivi.values()], essentielles = liste.filter(c => c.importance === "essentielle");
+  const synthese = {total:essentielles.length,autonomie:0,consolider:0,revoir:0,nouveau:0};
+  essentielles.forEach(c => synthese[c.statut]++);
+  return {synthese,connaissances:liste};
+}
+
+function progressionCours_(donnees) {
+  const props = PropertiesService.getScriptProperties();
+  const { dossier } = coursArchive_(props,donnees.coursId);
+  const analyse = lireAnalyseCoursDans_(dossier,donnees.coursId)?.analyse;
+  if (!analyseCoursActuelle_(analyse)) throw erreurLot_("BANQUE_ANALYSE_REQUISE");
+  const empreinte = empreinteBanque_(analyse);
+  const {tentatives,ignorees} = lireTentativesCours_(dossier,donnees.coursId);
+  const progression = calculerProgressionCours_(connaitreBanque_(analyse),tentatives,empreinte);
+  return { ...progression, nombreTentatives:tentatives.length,
+    tentativesAnalyseActuelle:tentatives.filter(t => t.empreinteAnalyse === empreinte).length,
+    historiquesAnciens:tentatives.filter(t => t.empreinteAnalyse !== empreinte).length,
+    ignorees, historique:tentatives.slice(-10).reverse().map(t => ({
+      ...resumeTentative_(t),ancienneAnalyse:t.empreinteAnalyse !== empreinte
+    }))
+  };
+}
+
 function preparerSeance_(donnees) {
   const ctx = contexteSeance_(donnees.coursId);
-  const serie = construireSeance_(ctx.banque, ctx.connaissances, donnees.mode, donnees.precedents ?? []);
-  return {
+  let precedents = donnees.precedents ?? [];
+  if (Array.isArray(precedents) && !precedents.length && MODES_REVISION.includes(donnees.mode)) {
+    const historique = lireTentativesCours_(ctx.dossier,donnees.coursId).tentatives;
+    const derniere = historique.reverse().find(t => t.mode === donnees.mode && t.empreinteAnalyse === ctx.empreinte);
+    if (derniere) precedents = derniere.reponses.filter(r => !r.reprise).map(r => r.questionId);
+  }
+  const serie = construireSeance_(ctx.banque, ctx.connaissances, donnees.mode, precedents);
+  const quiz = {
     id: Utilities.getUuid(), titre: ctx.manifeste.cours.titre,
     coursId: donnees.coursId, empreinteAnalyse: ctx.empreinte, mode: donnees.mode, ...serie
   };
+  quiz.planTentative = planPourSerie_(quiz);
+  return quiz;
 }
 
 function corrigerReponseSeance_(donnees) {
@@ -1372,10 +1661,13 @@ function corrigerReponseSeance_(donnees) {
   if (donnees.empreinteAnalyse !== ctx.empreinte) throw erreurLot_("SEANCE_MODIFIEE");
   const q = ctx.banque.questions.find(q => q.id === donnees.questionId);
   if (!q || formatBanque_(q.type) !== "autonome" || !questionUtilisableSeance_(q)) throw erreurLot_("REPONSE_SEANCE_INVALIDE");
-  const locale = evaluerReponseLocaleSeance_(q, donnees.reponse);
-  if (locale) return locale;
-  reserverCorrectionGemini_();
-  return corrigerSemantiquementSeance_(q, donnees.reponse, ctx.connaissances);
+  const plan = verifierPlanCorrection_(donnees);
+  let correction = evaluerReponseLocaleSeance_(q, donnees.reponse);
+  if (!correction) {
+    reserverCorrectionGemini_();
+    correction = corrigerSemantiquementSeance_(q, donnees.reponse, ctx.connaissances);
+  }
+  return retournerCorrectionTentative_(plan,q.id,donnees.reponse,correction);
 }
 
 function verifierQuiz_(quiz) {
@@ -1497,7 +1789,7 @@ function doPost(e) {
     }
 
     const actionsProtegees = [
-      "chargerQuiz", "verifierReponse", "listerQuiz", "listerCoursAnalyse", "preparerSeance", "corrigerReponseSeance", "reanalyserCours", "etatBanque", "genererBanqueLot", "preparerLot", "analyserCours", "genererQuiz", "ajouterPhoto", "validerTitre", "renommerQuiz", "supprimerQuiz"
+      "chargerQuiz", "verifierReponse", "listerQuiz", "listerCoursAnalyse", "preparerSeance", "corrigerReponseSeance", "enregistrerTentative", "progressionCours", "reanalyserCours", "etatBanque", "genererBanqueLot", "preparerLot", "analyserCours", "genererQuiz", "ajouterPhoto", "validerTitre", "renommerQuiz", "supprimerQuiz"
     ];
     if (!actionsProtegees.includes(donnees.action)) {
       return reponseJson_(reponse);
@@ -1534,6 +1826,12 @@ if (donnees.action === "listerQuiz") {
     }
     if (donnees.action === "preparerSeance") {
       return reponseJson_({ succes: true, quiz: preparerSeance_(donnees) });
+    }
+    if (donnees.action === "enregistrerTentative") {
+      return reponseJson_({ succes:true, ...enregistrerTentative_(donnees) });
+    }
+    if (donnees.action === "progressionCours") {
+      return reponseJson_({ succes:true, progression:progressionCours_(donnees) });
     }
     if (donnees.action === "corrigerReponseSeance") {
       return reponseJson_({ succes: true, ...corrigerReponseSeance_(donnees) });

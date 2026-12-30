@@ -118,3 +118,17 @@ Après mise à jour du Code.gs TEST (et de l'Index.html uniquement pour la page 
 - Le score compte les réponses entièrement correctes, les reprises restent séparées.
 
 Les anciens quiz conservent leur mécanisme de correction. La banque v2 n'est pas à refaire.
+
+
+## Étape 5 — Tester les résultats sauvegardés et le suivi
+
+Dans **Révis’Facile – TEST**, remplacer le contenu de `Code.gs` par celui de `kit-test/Code.gs` et enregistrer. Mettre à jour le déploiement TEST existant avec une nouvelle version ; garder son URL et ses propriétés. Ne pas exécuter `installerTest`. L'interface préproduction est mise à jour séparément ; pour utiliser la page hébergée par Apps Script, remplacer aussi `Index.html` du kit.
+
+1. Actualiser la préproduction. Dans **Mes cours à réviser**, ouvrir les volcans et choisir Entraînement. Vérifier la zone de progression (aucune séance si c'est le premier essai depuis cette mise à jour).
+2. Faire une séance entière, avec une erreur volontaire, une correction écrite partielle et les questions de reprise proposées. Après le dernier « Vérifier », attendre « Résultat enregistré ». Le score initial ne change pas en fonction des reprises.
+3. Revenir au cours : contrôler l'historique et les quatre catégories. Fermer puis rouvrir l'application ; la séance doit toujours apparaître. Vérifier aussi depuis un autre appareil déjà connecté au même serveur TEST.
+4. Dans Drive, vérifier le dossier `Tentatives` de ce cours : un seul nouveau fichier `Tentative_<id>.json`. Les quiz et la banque sont inchangés.
+5. Pour tester la reprise, utiliser une séance de Découverte et couper le Wi-Fi et les données mobiles avant de valider la dernière question guidée. Terminer la séance : le score s'affiche et la sauvegarde est signalée en attente. Rétablir la connexion, attendre (ou appuyer sur Réessayer). Vérifier que le résultat apparaît une seule fois, même après réouverture. Si le stockage local est effacé avant la confirmation, une sauvegarde encore non envoyée peut être perdue.
+6. Essayer de nouveau une séance avec des réponses écrites correctes, vérifier les réussites en autonomie ; une réponse juste immédiatement après une correction reste à consolider. Une séance abandonnée avant la dernière réponse ne doit pas compter.
+
+Les simulations vérifient en plus les signatures, les scores recalculés, les erreurs avant et après écriture Drive, la reprise après rechargement et la séparation des anciennes analyses. Aucune donnée réelle ni IA réelle n'est utilisée par ces tests.

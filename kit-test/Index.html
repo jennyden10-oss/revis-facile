@@ -57,6 +57,12 @@
     .retour-revision { color: #155e63; background: transparent; padding: 10px; border: 0; cursor: pointer; }
     .statut-revision { color: #68758b; font-size: 14px; }
     #reponseEcriteQuiz { box-sizing: border-box; font: inherit; }
+    .grille-progression-revision { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grille-progression-revision div { padding: 10px 6px; background: #e8f7f5; border-radius: 10px; }
+    .grille-progression-revision strong { display: block; color: #155e63; font-size: 19px; }
+    .grille-progression-revision span { display: block; font-size: 12px; }
+    #progressionCours { margin-top: 24px; }
+    #progressionCours details { text-align: left; margin: 12px 0; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -83,6 +89,8 @@
   <h2>📘 Mes cours à réviser</h2>
   <button type="button" id="actualiserCoursRevision" onclick="afficherCoursRevision()">Afficher mes cours</button>
   <div id="listeCoursRevision" aria-live="polite"></div>
+  <p id="messageSauvegardes" role="status"></p>
+  <button type="button" id="reessayerSauvegardes" hidden onclick="reprendreTentativesEnAttente()">Réessayer les enregistrements</button>
 </section>
 
 <div class="carte">
@@ -158,6 +166,18 @@
     🎯 Avant l’évaluation <span>Restitue, explique et vérifie tes connaissances sans le cours.</span>
   </button>
   <p id="messageModeRevision" role="status"></p>
+  <section id="progressionCours">
+    <h3>Ma progression</h3>
+    <div id="resumeProgressionCours" aria-live="polite"></div>
+    <details id="historiqueCours" hidden>
+      <summary>Mes derniers résultats</summary>
+      <div id="listeHistoriqueCours"></div>
+    </details>
+    <details id="connaissancesARevoir" hidden>
+      <summary>Connaissances à revoir</summary>
+      <div id="listeConnaissancesARevoir"></div>
+    </details>
+  </section>
 </section>
 
 <script>
@@ -184,6 +204,8 @@ function terminerSession(message = "", effacerStockage = true) {
   session = null;
   ++numeroListeRevision;
   seriesPrecedentes.clear();
+  sauvegardesConfirmees.clear();
+  ++numeroProgressionCours;
   retourAccueilRevision();
   document.getElementById("listeCoursRevision").replaceChildren();
   document.getElementById("detailResultatQuiz").replaceChildren();
@@ -233,6 +255,7 @@ function ouvrirSession(valeur) {
   if (!session) return;
   retourAccueilRevision();
   restaurerLot();
+  reprendreTentativesEnAttente();
   return afficherListeQuiz();
 }
 
@@ -371,6 +394,8 @@ async function ouvrirQuestionnaire(id) {
     <h2>🎉 Séance terminée !</h2>
     <p id="scoreFinalQuiz"></p>
     <div id="detailResultatQuiz"></div>
+    <p id="messageSauvegardeQuiz" role="status"></p>
+    <button type="button" id="reessayerSauvegardeQuiz" hidden onclick="envoyerTentative(window.quizEnCours?.id)">Réessayer l’enregistrement</button>
   </div>
 </div>
 
@@ -391,8 +416,183 @@ let nombreQuestionsInitiales = 0;
 let reprisesReussies = 0;
 let reprisesAjoutees = 0;
 
+const PREFIXE_TENTATIVES_LOCALES = CLE_SESSION + ":tentative:";
+const tentativesEnAttente = new Map();
+const sauvegardesActives = new Map();
+const sauvegardesConfirmees = new Map();
+const erreursSauvegardes = new Map();
+const tentativesSansStockage = new Set();
+let reponsesTentative = [];
+let numeroProgressionCours = 0;
+
+function cleTentativeLocale(id) { return PREFIXE_TENTATIVES_LOCALES + id; }
+
+function restaurerTentativesLocales() {
+  try {
+    for (let i=0;i<localStorage.length;i++) {
+      const cle = localStorage.key(i);
+      if (!cle?.startsWith(PREFIXE_TENTATIVES_LOCALES)) continue;
+      const id = cle.slice(PREFIXE_TENTATIVES_LOCALES.length);
+      if (!/^[a-f0-9-]{36}$/.test(id) || tentativesEnAttente.has(id)) continue;
+      try {
+        const payload = JSON.parse(localStorage.getItem(cle));
+        if (payload?.planTentative && Array.isArray(payload.reponses)) tentativesEnAttente.set(id,payload);
+      } catch (e) { /* Ne pas modifier un autre stockage local. */ }
+    }
+  } catch (e) { /* La mémoire courante reste utilisable. */ }
+}
+
+function actualiserEtatSauvegardes() {
+  const nombre = tentativesEnAttente.size;
+  const messageAccueil = document.getElementById("messageSauvegardes");
+  const boutonAccueil = document.getElementById("reessayerSauvegardes");
+  const message = document.getElementById("messageSauvegardeQuiz");
+  const bouton = document.getElementById("reessayerSauvegardeQuiz");
+  messageAccueil.textContent = nombre
+    ? nombre + (nombre > 1 ? " résultats en attente d’enregistrement." : " résultat en attente d’enregistrement.") +
+      (tentativesSansStockage.size ? " Garde cette page ouverte." : "")
+    : "";
+  boutonAccueil.hidden = !nombre || sauvegardesActives.size >= nombre;
+  const quiz = window.quizEnCours;
+  message.textContent = ""; bouton.hidden = true;
+  if (!quiz?.mode) return;
+  if (sauvegardesConfirmees.has(quiz.id)) {
+    const resultat = sauvegardesConfirmees.get(quiz.id);
+    message.textContent = "✓ Résultat enregistré.";
+    document.getElementById("scoreFinalQuiz").textContent = resultat.score.correctes + " / " + resultat.score.total;
+  } else if (tentativesEnAttente.has(quiz.id)) {
+    message.textContent = sauvegardesActives.has(quiz.id) ? "Enregistrement du résultat…"
+      : (erreursSauvegardes.get(quiz.id) || "Résultat en attente d’enregistrement.") +
+        (tentativesSansStockage.has(quiz.id) ? " Garde cette page ouverte pour réessayer." : "");
+    bouton.hidden = sauvegardesActives.has(quiz.id);
+  } else if (!quiz.planTentative) {
+    message.textContent = "Résultat non sauvegardé : le serveur doit être actualisé.";
+  }
+}
+
+async function envoyerTentative(id) {
+  if (!session || !tentativesEnAttente.has(id)) return;
+  if (sauvegardesActives.has(id)) return sauvegardesActives.get(id);
+  const payload = tentativesEnAttente.get(id), courante = session;
+  const operation = (async () => {
+    try {
+      const r = await appelerLot("enregistrerTentative", payload);
+      if (!r || session !== courante) return;
+      if (r.resultat?.id !== id || !Number.isInteger(r.resultat.score?.correctes) ||
+          !Number.isInteger(r.resultat.score?.total)) throw new Error("Confirmation d’enregistrement invalide. Réessaie.");
+      sauvegardesConfirmees.set(id,r.resultat);
+      tentativesEnAttente.delete(id); erreursSauvegardes.delete(id); tentativesSansStockage.delete(id);
+      try { localStorage.removeItem(cleTentativeLocale(id)); } catch (e) { /* Rejouer est sans doublon. */ }
+      if (coursRevisionChoisi?.id === r.resultat.coursId && !document.getElementById("choixModeRevision").hidden) {
+        afficherProgressionCours(coursRevisionChoisi);
+      }
+    } catch (erreur) {
+      if (session === courante) erreursSauvegardes.set(id,erreur.message || "Enregistrement interrompu. Réessaie.");
+    } finally {
+      sauvegardesActives.delete(id);
+      actualiserEtatSauvegardes();
+    }
+  })();
+  sauvegardesActives.set(id,operation);
+  actualiserEtatSauvegardes();
+  return operation;
+}
+
+async function reprendreTentativesEnAttente() {
+  if (!session) return;
+  restaurerTentativesLocales();
+  actualiserEtatSauvegardes();
+  const courante = session;
+  for (const id of [...tentativesEnAttente.keys()]) {
+    if (session !== courante) break;
+    await envoyerTentative(id);
+  }
+}
+
+function preparerSauvegardeQuiz(quiz) {
+  if (!quiz.planTentative || reponsesTentative.length !== quiz.questions.length ||
+      tentativesEnAttente.has(quiz.id) || sauvegardesConfirmees.has(quiz.id)) return;
+  // Écrire la demande avant l'appel réseau. Le même identifiant et les mêmes
+  // preuves sont réutilisés si l'accusé de réception est perdu.
+  const payload = {planTentative:quiz.planTentative,reponses:reponsesTentative.slice()};
+  tentativesEnAttente.set(quiz.id,payload);
+  try { localStorage.setItem(cleTentativeLocale(quiz.id),JSON.stringify(payload)); }
+  catch (e) { tentativesSansStockage.add(quiz.id); }
+  envoyerTentative(quiz.id);
+}
+
+async function afficherProgressionCours(cours) {
+  const demande = ++numeroProgressionCours, courante = session;
+  const resume = document.getElementById("resumeProgressionCours");
+  const historique = document.getElementById("historiqueCours");
+  const zone = document.getElementById("listeHistoriqueCours");
+  const aRevoir = document.getElementById("connaissancesARevoir");
+  const liste = document.getElementById("listeConnaissancesARevoir");
+  if (!courante || !cours) return;
+  resume.textContent = "Chargement de ta progression…";
+  historique.hidden = aRevoir.hidden = true;
+  zone.replaceChildren(); liste.replaceChildren();
+  try {
+    const r = await appelerLot("progressionCours",{coursId:cours.id});
+    if (!r || session !== courante || demande !== numeroProgressionCours || coursRevisionChoisi !== cours) return;
+    const progression = r.progression, s = progression?.synthese;
+    if (!s || !Array.isArray(progression.historique) || !Array.isArray(progression.connaissances)) {
+      throw new Error("Progression indisponible. Réessaie.");
+    }
+    resume.replaceChildren();
+    const texte = document.createElement("p");
+    texte.textContent = progression.nombreTentatives
+      ? progression.nombreTentatives + (progression.nombreTentatives === 1 ? " séance enregistrée" : " séances enregistrées")
+      : "Pas encore de séance enregistrée.";
+    resume.appendChild(texte);
+    const grille = document.createElement("div");
+    grille.className = "grille-progression-revision";
+    for (const [label,n] of [["Réussies en autonomie",s.autonomie],["À consolider",s.consolider],["À revoir",s.revoir],["Pas encore travaillées",s.nouveau]]) {
+      const item = document.createElement("div");
+      const valeur = document.createElement("strong");
+      valeur.textContent = n + " / " + s.total;
+      const legende = document.createElement("span");
+      legende.textContent = label;
+      item.appendChild(valeur); item.appendChild(legende); grille.appendChild(item);
+    }
+    resume.appendChild(grille);
+    const note = document.createElement("p");
+    note.className = "statut-revision";
+    note.textContent = "Connaissances essentielles interrogeables sans document. Une réussite guidée ou après correction reste à consolider.";
+    if (progression.historiquesAnciens) note.textContent += " Les résultats d’une ancienne analyse sont conservés sans mélanger les acquis.";
+    if (progression.ignorees) note.textContent += " Certains résultats illisibles n’ont pas été comptés.";
+    resume.appendChild(note);
+    if (progression.historique.length) {
+      for (const t of progression.historique) {
+        const p = document.createElement("p");
+        const date = new Date(t.enregistreeLe).toLocaleDateString("fr-FR");
+        p.textContent = date + " · " + (LIBELLES_MODES[t.mode] || "Révision") + " : " +
+          t.score.correctes + "/" + t.score.total +
+          (t.score.partielles ? " (" + t.score.partielles + " partielle(s))" : "") +
+          (t.reprises.total ? " · reprises " + t.reprises.correctes + "/" + t.reprises.total : "") +
+          (t.ancienneAnalyse ? " · ancienne analyse" : "");
+        zone.appendChild(p);
+      }
+      historique.hidden = false;
+    }
+    const erreurs = progression.connaissances.filter(c => c.statut === "revoir");
+    if (erreurs.length) {
+      for (const c of erreurs) {
+        const p = document.createElement("p");
+        p.textContent = c.questionCible;
+        liste.appendChild(p);
+      }
+      aRevoir.hidden = false;
+    }
+  } catch (erreur) {
+    if (session === courante && demande === numeroProgressionCours) resume.textContent = erreur.message;
+  }
+}
+
+
 function retourAccueilRevision() {
   ++ouvertureQuiz;
+  ++numeroProgressionCours;
   coursRevisionChoisi = null;
   window.quizEnCours = null;
   window.idSessionQuiz = null;
@@ -449,6 +649,7 @@ function afficherChoixModes(cours) {
   document.getElementById("messageModeRevision").textContent = "";
   Object.values(BOUTONS_MODES).forEach(id => document.getElementById(id).disabled = false);
   if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+  afficherProgressionCours(cours);
 }
 
 async function lancerSeance(mode) {
@@ -488,6 +689,7 @@ function demarrerQuiz(quiz, id) {
   nombreQuestionsInitiales = quiz.questions.length;
   reprisesAjoutees = 0;
   reprisesReussies = 0;
+  reponsesTentative = [];
   afficherQuestionQuiz();
 }
 
@@ -521,10 +723,6 @@ function afficherResultatQuiz(quiz) {
       reprise.textContent = "Questions de reprise réussies : " + reprisesReussies + " / " + reprisesAjoutees + ".";
       detail.appendChild(reprise);
     }
-    const note = document.createElement("p");
-    note.className = "statut-revision";
-    note.textContent = "Résultat de cette séance seulement, non sauvegardé pour l’instant.";
-    detail.appendChild(note);
     if (quiz.mode === "evaluation" && quiz.couverture.essentielles < quiz.couverture.essentiellesTextuelles) {
       const limite = document.createElement("p");
       limite.textContent = "Cette série n’interroge pas tout le cours. Fais une autre série pour poursuivre tes révisions.";
@@ -533,6 +731,7 @@ function afficherResultatQuiz(quiz) {
   }
   document.getElementById("contenuQuiz").hidden = true;
   document.getElementById("resultatQuiz").hidden = false;
+  actualiserEtatSauvegardes();
 }
 
 
@@ -654,7 +853,7 @@ async function actionQuiz() {
     return;
   }
 
-  let juste = false, partielle = false, attendu = "", detailCorrection = null;
+  let juste = false, partielle = false, attendu = "", detailCorrection = null, reponseTentative = null;
   const bouton = document.getElementById("boutonQuiz");
   if (bouton.disabled) return;
   const guidee = ["qcm", "multiple", "vrai_faux"].includes(q.type);
@@ -662,10 +861,12 @@ async function actionQuiz() {
     if (!choixQuiz.length) return;
     juste = choixQuiz.length === q.correctes.length && q.correctes.every(n => choixQuiz.includes(n));
     attendu = q.correctes.map(n => q.choix[n]).join(", ");
+    reponseTentative = {questionId:q.id,choix:choixQuiz.map(i => q.choix[i])};
   } else {
     const champ = document.getElementById("reponseEcriteQuiz");
     const reponse = champ.value.trim();
     if (!reponse) return;
+    reponseTentative = {questionId:q.id,reponse};
     attendu = quiz.mode && q.elementsAttendus.length > 1
       ? q.elementsAttendus.map(e => e.attendu).join(" ; ") : q.reponsesAcceptees[0];
     // Les anciens questionnaires gardent leur correction précédente.
@@ -682,7 +883,7 @@ async function actionQuiz() {
       try {
         if (quiz.mode) {
           const resultat = await appelerLot("corrigerReponseSeance", {
-            coursId: quiz.coursId, empreinteAnalyse: quiz.empreinteAnalyse, questionId: q.id, reponse
+            coursId: quiz.coursId, empreinteAnalyse: quiz.empreinteAnalyse, questionId: q.id, reponse, planTentative:quiz.planTentative
           });
           if (!resultat || window.quizEnCours !== quiz) return;
           if (typeof resultat.correcte !== "boolean" || typeof resultat.partielle !== "boolean") {
@@ -691,6 +892,7 @@ async function actionQuiz() {
           juste = resultat.correcte;
           partielle = resultat.partielle;
           detailCorrection = resultat.detail || null;
+          if (resultat.recu) reponseTentative.recu = resultat.recu;
         } else {
           juste = await verifierAvecGeminiQuiz(reponse);
           if (juste === null || window.quizEnCours !== quiz) return;
@@ -718,6 +920,10 @@ async function actionQuiz() {
     else reprisesReussies++;
   }
   const reprise = !juste && ajouterRepriseQuiz(quiz, q);
+  if (quiz.mode && quiz.planTentative) {
+    reponsesTentative.push(reponseTentative);
+    if (reponsesTentative.length === quiz.questions.length) preparerSauvegardeQuiz(quiz);
+  }
   const correction = document.getElementById("correctionQuiz");
   correction.replaceChildren();
   const titre = document.createElement("p");
@@ -875,6 +1081,11 @@ async function preparerImage(fichier) {
 const MESSAGES_LOT = {
   BANQUE_NON_PRETE: "La banque de questions de ce cours n’est pas encore prête.",
   MODE_REVISION_INVALIDE: "Ce mode de révision est indisponible.",
+  TENTATIVE_INVALIDE: "Ce résultat n’a pas pu être vérifié.",
+  TENTATIVE_INCOMPLETE: "Toutes les réponses de cette séance n’ont pas pu être vérifiées.",
+  TENTATIVE_EXPIREE: "Cette séance est trop ancienne pour être enregistrée.",
+  TENTATIVES_AMBIGUES: "Plusieurs fichiers de résultats correspondent à ce cours.",
+  SAUVEGARDE_TENTATIVE_INTERROMPUE: "Enregistrement interrompu. Réessaie.",
   CORRECTION_SEANCE_INDISPONIBLE: "La correction n’a pas pu être vérifiée. Appuie sur Vérifier pour réessayer.",
   REPONSE_SEANCE_INVALIDE: "Cette réponse ne peut pas être vérifiée. Vérifie la longueur (600 caractères maximum).",
   SEANCE_MODIFIEE: "Le cours a été actualisé. Reviens à la liste et démarre une nouvelle séance.",
@@ -1251,6 +1462,8 @@ boutonDeconnexion.addEventListener("click", async () => {
     boutonDeconnexion.disabled = false;
   }
 });
+
+window.addEventListener("online", () => { reprendreTentativesEnAttente(); });
 
 window.addEventListener("storage", event => {
   if ((event.key === CLE_SESSION || event.key === null) && session &&
