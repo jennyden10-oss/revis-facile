@@ -170,7 +170,9 @@ function environnement() {
       fetch: (_url, options) => {
         assert(!verrouille, "Les autres sessions restent utilisables pendant Gemini");
         const requete = JSON.parse(options.payload);
-        const correction = requete.generationConfig.maxOutputTokens === 256;
+        const structuree = requete.contents[0].parts[0].text.includes("CORRECTION_SEANCE_JSON:\n");
+        const correction = requete.generationConfig.maxOutputTokens === 256 || structuree;
+        const reponseSeance = structuree ? JSON.parse(requete.contents[0].parts[0].text.split("CORRECTION_SEANCE_JSON:\n")[1]).reponseEleve : null;
         const photo = requete.contents[0].parts[0].text.match(/Photo physique (\d+)\/(\d+)/);
         const analyse = Boolean(photo);
         const banque = requete.contents[0].parts[0].text.includes("CIBLES_JSON:\n");
@@ -207,8 +209,8 @@ function environnement() {
           if (pannes.banque) contenuBanque=pannes.banque(contenuBanque,cibles);
         }
         const texteGemini=banque && pannes.banqueTexte ? pannes.banqueTexte(contenuBanque) :
-          JSON.stringify(correction ? (requete.contents[0].parts[0].text.includes("Éléments attendus :")
-            ? (pannes.correctionStructuree || { correcte: true, partielle: false }) : { correcte: true }) : analyse ? contenuAnalyse : banque ? contenuBanque : quizGemini);
+          JSON.stringify(correction ? (structuree
+            ? (pannes.correctionStructuree || {criteres:[{attendu:"Connaissance fictive",etat:"acquis",preuve:reponseSeance}],erreurSupplementaire:null}) : { correcte: true }) : analyse ? contenuAnalyse : banque ? contenuBanque : quizGemini);
         return {
           getResponseCode: () => 200,
           getContentText: () => JSON.stringify({
@@ -818,14 +820,17 @@ assert.equal(quiz.fichiers.length, fichiersAvantSeances, "Aucun nouveau fichier 
 
 const reponseLocale = (q, r) => JSON.parse(JSON.stringify(contexte.evaluerReponseLocaleSeance_(q,r)));
 assert.deepEqual(reponseLocale(qListe, "CRISTAL, aster et Brume"), {correcte:true,partielle:false});
-assert.deepEqual(reponseLocale(qListe, "Aster, Brume"), {correcte:false,partielle:true});
-assert.deepEqual(reponseLocale(qListe, "Aster, Aster"), {correcte:false,partielle:true});
+assert.deepEqual(reponseLocale(qListe, "Aster, Brume"), {correcte:false,partielle:true,
+  detail:{acquis:["Aster","Brume"],manquants:["Cristal"],incorrects:[],erreurSupplementaire:null}});
+assert.deepEqual(reponseLocale(qListe, "Aster, Aster"), {correcte:false,partielle:true,
+  detail:{acquis:["Aster"],manquants:["Brume","Cristal"],incorrects:[],erreurSupplementaire:null}});
 assert.equal(reponseLocale(qListe, "Aster, Brume, pas Cristal"), null, "Pas de validation par simple présence de mots");
 assert.equal(reponseLocale(qListe, "Aster, Brume, Cristal, Une autre ville"), null);
 const qMulti = {...qListe, question:"Qui dirige la cité et quelle est sa profession ?",
   elementsAttendus:[{attendu:"Camille",variantes:[]},{attendu:"artisan",variantes:[]}],
   reponsesAcceptees:["Camille","Camille, artisan"]};
-assert.deepEqual(reponseLocale(qMulti, "Camille"), {correcte:false,partielle:true});
+assert.deepEqual(reponseLocale(qMulti, "Camille"), {correcte:false,partielle:true,
+  detail:{acquis:["Camille"],manquants:["artisan"],incorrects:[],erreurSupplementaire:null}});
 assert.deepEqual(reponseLocale(qMulti, "Camille, artisan"), {correcte:true,partielle:false});
 assert.equal(contexte.questionUtilisableSeance_({...qRaison,demarche:"relier",
   question:"Explique leurs liens, le grand marché central étant situé ici.",
@@ -840,12 +845,17 @@ assert.equal(corrigerSeance({questionId:"invalide"}).erreur,"REPONSE_SEANCE_INVA
 assert.equal(corrigerSeance({reponse:"x".repeat(601)}).erreur,"REPONSE_SEANCE_INVALIDE");
 assert.deepEqual(corrigerSeance(),{succes:true,correcte:true,partielle:false});
 assert.equal(corrections.length,avantCorrections);
-pannes.correctionStructuree = {correcte:false,partielle:true};
-assert.deepEqual(corrigerSeance({reponse:"formulation différente"}),{succes:true,correcte:false,partielle:true});
+const correctionPartielleFictive = preuve => ({criteres:[
+  {attendu:"Connaissance comprise",etat:"acquis",preuve},
+  {attendu:"Précision à apporter",etat:"manquant",preuve:null}
+],erreurSupplementaire:null});
+pannes.correctionStructuree = correctionPartielleFictive("formulation différente");
+assert.deepEqual(corrigerSeance({reponse:"formulation différente"}),{succes:true,correcte:false,partielle:true,
+  detail:{acquis:["Connaissance comprise"],manquants:["Précision à apporter"],incorrects:[],erreurSupplementaire:null}});
 assert.equal(corrections.length,avantCorrections+1);
-assert.match(corrections.at(-1).contents[0].parts[0].text,/Éléments attendus/);
+assert.match(corrections.at(-1).contents[0].parts[0].text,/CORRECTION_SEANCE_JSON/);
 pannes.correctionStructuree = {correcte:true,partielle:true};
-assert.equal(corrigerSeance({reponse:"autre formulation"}).succes,false);
+assert.equal(corrigerSeance({reponse:"autre formulation"}).erreur,"CORRECTION_SEANCE_INDISPONIBLE");
 pannes.correctionStructuree = null;
 const compteurCorrection = cache.get("corrections_heure-fictive");
 cache.set("corrections_heure-fictive","30");
@@ -854,6 +864,51 @@ assert(corrigerSeance().correcte, "Les réponses reconnues ne consomment pas le 
 if(compteurCorrection) cache.set("corrections_heure-fictive",compteurCorrection);
 else cache.delete("corrections_heure-fictive");
 console.log("OK — découverte, entraînement, évaluation, diversité, reprise, correction partielle et quota partagé");
+
+// Le cas de comparaison des positions : une proposition correcte et une
+// omission sont distinguées, même si les variantes sont formulées autrement.
+const qVolcan={...qListe,demarche:"comparer",operation:"comprendre",
+  question:"Explique ce qui différencie le magma de la lave d'après sa position.",
+  reponsesAcceptees:["Le magma atteint la surface ; il devient de la lave"],
+  explication:"Le magma est sous la surface de la Terre ; en surface il est appelé lave.",
+  elementsAttendus:[{attendu:"Le magma atteint la surface",variantes:[]},{attendu:"Il devient de la lave",variantes:[]}]};
+const critMagma = {attendu:"Le magma se trouve sous la surface",etat:"acquis",preuve:"le magma est sous terre"};
+const critLave = {attendu:"La lave se trouve à la surface",etat:"manquant",preuve:null};
+const correctionVolcan = (criteres, erreurSupplementaire=null) => ({criteres,erreurSupplementaire});
+const evalVolcan = (r, objet) => JSON.parse(JSON.stringify(contexte.interpreterCorrectionSeance_(objet,qVolcan,r)));
+const verdictVolcan = {correcte:false,partielle:true,detail:{
+  acquis:[critMagma.attendu],manquants:[critLave.attendu],incorrects:[],erreurSupplementaire:null
+}};
+assert.deepEqual(evalVolcan("le magma est sous terre",correctionVolcan([critMagma,critLave])),verdictVolcan);
+const avantVolcan = corrections.length;
+pannes.correctionStructuree = correctionVolcan([critMagma,critLave]);
+assert.deepEqual(JSON.parse(JSON.stringify(contexte.corrigerSemantiquementSeance_(qVolcan,"le magma est sous terre",[c1,c2]))),verdictVolcan);
+assert.equal(corrections.length,avantVolcan+1);
+const contexteCorrection=JSON.parse(corrections.at(-1).contents[0].parts[0].text.split("CORRECTION_SEANCE_JSON:\n")[1]);
+assert.equal(contexteCorrection.explication,qVolcan.explication);
+assert.equal(contexteCorrection.nombreDeCriteresMinimum,2);
+assert.deepEqual(evalVolcan("le magma est sous terre et la lave en surface",correctionVolcan([critMagma,
+  {...critLave,etat:"acquis",preuve:"la lave en surface"}])),{correcte:true,partielle:false});
+assert.deepEqual(evalVolcan("le magma est sous terre et la lave sous terre",correctionVolcan([critMagma,
+  {...critLave,etat:"incorrect",preuve:"la lave sous terre"}])).detail.incorrects,[critLave.attendu]);
+assert.throws(()=>evalVolcan("le magma est sous terre",correctionVolcan([critMagma])),/CORRECTION_SEANCE_INDISPONIBLE/);
+assert.throws(()=>evalVolcan("le magma est sous terre",correctionVolcan([critMagma,
+  {...critLave,etat:"acquis",preuve:"la lave est à la surface"}])),/CORRECTION_SEANCE_INDISPONIBLE/);
+assert.throws(()=>evalVolcan("le magma est sous terre",correctionVolcan([critMagma,critMagma])),/CORRECTION_SEANCE_INDISPONIBLE/);
+assert.equal(contexte.preuveDansReponseSeance_("2","20"),false);
+assert.equal(contexte.preuveDansReponseSeance_("deux","douze"),false);
+assert.equal(contexte.preuveDansReponseSeance_("Magma","le magma est sous terre"),true);
+// Une affirmation supplémentaire contredisant la réponse ne vaut pas une
+// validation complète, même si tous les critères demandés sont acquis.
+const avecErreur=evalVolcan("le magma est sous terre, la lave en surface, la lave est froide",
+  correctionVolcan([critMagma,{...critLave,etat:"acquis",preuve:"la lave en surface"}],
+    {explication:"La lave à sa sortie est chaude",preuve:"la lave est froide"}));
+assert(!avecErreur.correcte && avecErreur.partielle);
+assert.equal(avecErreur.detail.erreurSupplementaire,"La lave à sa sortie est chaude");
+assert.throws(()=>contexte.interpreterCorrectionSeance_({criteres:[{attendu:"Aster",etat:"acquis",preuve:"Aster"}],erreurSupplementaire:null},qListe,"Aster"),/CORRECTION_SEANCE_INDISPONIBLE/);
+pannes.correctionStructuree=null;
+console.log("OK — critères indépendants, preuves issues de la réponse, omissions et contresens distingués");
+
 
 
 
@@ -1200,7 +1255,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   await corriger();
   assert.match(page.lire("progressionQuiz").textContent,/Question 2 sur 2/);
   page.lire("reponseEcriteQuiz").value = "une formulation partielle";
-  pannes.correctionStructuree = {correcte:false,partielle:true};
+  pannes.correctionStructuree = correctionPartielleFictive("une formulation partielle");
   corrigerSeanceSansReponse = true;
   appelSuspendu = null;
   const attenteCorrection = corriger();
@@ -1214,7 +1269,9 @@ async function testerInterface(kit = false, preprodPath = null) {
   await corriger();
   attenteSeance.terminer();
   pannes.correctionStructuree = null;
-  assert.equal(page.lire("correctionQuiz").children[0].textContent,"Tu as une partie de la réponse !");
+  assert.equal(page.lire("correctionQuiz").children[0].textContent,"🟠 Réponse partiellement correcte !");
+  assert.match(page.lire("correctionQuiz").children[1].textContent,/Ce qui est juste : Connaissance comprise/);
+  assert.match(page.lire("correctionQuiz").children[2].textContent,/À compléter : Précision à apporter/);
   assert.equal(enCours.questions.length,4);
   await corriger();
   assert.match(page.lire("progressionQuiz").textContent,/Reprise 1 sur 2/);

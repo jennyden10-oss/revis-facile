@@ -653,7 +653,7 @@ async function actionQuiz() {
     return;
   }
 
-  let juste = false, partielle = false, attendu = "";
+  let juste = false, partielle = false, attendu = "", detailCorrection = null;
   const bouton = document.getElementById("boutonQuiz");
   if (bouton.disabled) return;
   const guidee = ["qcm", "multiple", "vrai_faux"].includes(q.type);
@@ -689,6 +689,7 @@ async function actionQuiz() {
           }
           juste = resultat.correcte;
           partielle = resultat.partielle;
+          detailCorrection = resultat.detail || null;
         } else {
           juste = await verifierAvecGeminiQuiz(reponse);
           if (juste === null || window.quizEnCours !== quiz) return;
@@ -719,12 +720,29 @@ async function actionQuiz() {
   const correction = document.getElementById("correctionQuiz");
   correction.replaceChildren();
   const titre = document.createElement("p");
-  titre.textContent = juste ? "✓ Bonne réponse !" : partielle ? "Tu as une partie de la réponse !" : "✗ Pas tout à fait.";
+  titre.textContent = juste ? "✓ Bonne réponse !" : partielle ? "🟠 Réponse partiellement correcte !" : "✗ Pas tout à fait.";
   correction.appendChild(titre);
   if (!juste) {
-    const p = document.createElement("p");
-    p.textContent = "Réponse attendue : " + attendu;
-    correction.appendChild(p);
+    const lignes = detailCorrection ? [
+      ["Ce qui est juste", detailCorrection.acquis],
+      ["À compléter", detailCorrection.manquants],
+      ["À corriger", detailCorrection.incorrects],
+      ["À corriger", detailCorrection.erreurSupplementaire ? [detailCorrection.erreurSupplementaire] : []]
+    ] : [];
+    let detailAffiche = false;
+    for (const [label, textes] of lignes) {
+      if (!Array.isArray(textes) || !textes.length || !textes.every(t => typeof t === "string")) continue;
+      const p = document.createElement("p");
+      p.textContent = label + " : " + textes.join(" ; ");
+      correction.appendChild(p);
+      detailAffiche = true;
+    }
+    // Compatibilité avec l'ancien serveur TEST et les anciens questionnaires.
+    if (!detailAffiche) {
+      const p = document.createElement("p");
+      p.textContent = "Réponse attendue : " + attendu;
+      correction.appendChild(p);
+    }
   }
   const explication = document.createElement("p");
   explication.textContent = q.explication;
@@ -858,6 +876,7 @@ const MESSAGES_LOT = {
   BANQUE_ANALYSE_REQUISE: "Actualise d’abord l’analyse pédagogique photo par photo.",
   BANQUE_INVALIDE: "La banque enregistrée est invalide. Vérifie le fichier dans Drive.",
   MODE_REVISION_INVALIDE: "Ce mode de révision est indisponible.",
+  CORRECTION_SEANCE_INDISPONIBLE: "La correction n’a pas pu être vérifiée. Appuie sur Vérifier pour réessayer.",
   REPONSE_SEANCE_INVALIDE: "Cette réponse ne peut pas être vérifiée. Vérifie la longueur (600 caractères maximum).",
   SEANCE_MODIFIEE: "Le cours a été actualisé. Reviens à la liste et démarre une nouvelle séance.",
   LIMITE_CORRECTIONS: "La limite de corrections par IA est atteinte. Réessaie plus tard.",

@@ -107,3 +107,14 @@ Dans le projet TEST existant, remplacer uniquement `Code.gs` par `kit-test/Code.
 6. Revenir aux modes et relancer : des questions sont renouvelées dans la limite de la banque. Vérifier que les questionnaires historiques s'ouvrent encore.
 
 Les cours sans banque complète sont indiqués « Banque de questions à préparer ». En TEST, la préparation reste accessible dans le diagnostic pédagogique (`?analyse=1`). Les séries ne nécessitent ni nouveau scan ni génération IA ; les corrections sémantiques peuvent appeler Gemini. Aucun score n'est encore sauvegardé.
+
+
+### Vérifier le correctif des réponses partielles (Étape 4 bis)
+
+Après mise à jour du Code.gs TEST (et de l'Index.html uniquement pour la page intégrée Apps Script), conserver le même déploiement. Dans le parcours Entraînement ou Avant l'évaluation sur les volcans, à la question sur la position du magma et de la lave :
+- Réponse « le magma est sous terre » : affichage attendu « Réponse partiellement correcte ! », avec la position du magma reconnue et celle de la lave à compléter.
+- À la prochaine occurrence, réponse « le magma est sous terre et la lave à la surface » : elle doit être acceptée même si elle n'utilise pas mot pour mot la référence.
+- Une réponse inversant les deux positions doit rester incorrecte. Un échec de correction réseau/IA doit laisser la réponse modifiable, sans perte de point.
+- Le score compte les réponses entièrement correctes, les reprises restent séparées.
+
+Les anciens quiz conservent leur mécanisme de correction. La banque v2 n'est pas à refaire.
