@@ -17,7 +17,7 @@ Le schéma 3 conserve un inventaire par bloc de chaque photo. Chaque entrée a u
 
 ## Étape 3 V2 — Banque de questions
 
-**Statut : banque initiale développée et testée par simulation ; validation Gemini réelle à effectuer sur TEST.**
+**Statut : étape 3 validée techniquement en TEST.** Volcans : 6 questions sur 3 connaissances essentielles. Séquence dense : 55 questions, couverture des 30 connaissances recensées et deux formats pour les 25 essentielles. Audit pédagogique : 52 questions de mémorisation, 3 de compréhension déclarée, seulement des niveaux 1 et 2 ; des listes incomplètement interrogées et des réponses dévoilées. L'étape 3 bis corrige ces limites.
 
 ### Finalité
 
@@ -61,3 +61,18 @@ La banque de questions doit permettre de créer progressivement plusieurs entra�
 ### Hors périmètre de cette étape
 
 Les séances de découverte, d’entraînement et d’évaluation, le choix des séries sans redondances, les reprises ciblées, la correction partielle, le suivi des acquis et les récompenses ne sont pas encore implémentés. La banque initiale ne constitue pas un questionnaire à faire intégralement. L’interface de révision ordinaire reste inchangée.
+
+
+## Étape 3 bis — Qualité pédagogique de la banque
+
+**Statut : génération v2 et contrôles structurels réalisés, validation de vraies banques à effectuer sur TEST.**
+
+- Conserver le même budget : deux formats par connaissance essentielle textuelle et un par connaissance complémentaire. Aucun objectif chiffré artificiel de niveau 3 sur un cours court.
+- Programmer les restitutions complètes de listes identifiées (nombre explicitement indiqué dans la cible de l'analyse, ou énumération claire en plusieurs items). Une réponse partielle ne peut pas figurer parmi les formulations complètes ; les variantes de chaque élément sont conservées. Les questions qui dévoilent un élément de réponse sont rejetées.
+- Réserver certaines questions autonomes à la compréhension lorsque la source s'y prête, et, pour une séquence étoffée, à la mise en relation de connaissances distinctes d'une même notion. La connaissance d'appui peut être dans un autre lot, sans être à nouveau une cible générée. Au plus cinq cibles à produire par appel et deux appuis par objectif de liaison.
+- Distinguer reconnaître, restituer, expliquer, comparer, ordonner, relier et appliquer. Le serveur calcule l'opération et la difficulté à partir de la démarche et du nombre d'éléments ou de connaissances réellement référencées. Les contrôles vérifient la forme et les liens, pas la pertinence intellectuelle réelle de chaque question. L'application doit reposer sur une règle enseignée, non sur un fait inventé.
+- Exiger des distracteurs plausibles, des exemples et formulations équivalentes, des explications courtes et utiles. Le choix des questions d'une séance, la correction sémantique et la correction partielle restent des travaux ultérieurs.
+- Nouvelle banque `Banque_<coursId>_<empreinte>_v2.json` : la v1 reste conservée, son lien actif est maintenu jusqu'à la fin d'une v2 complète. Aucun rescan, aucune réanalyse automatique, aucun remplacement des quiz existants. La génération se poursuit de lot en lot avec reprise des objectifs manquants.
+- La préproduction affiche explicitement le schéma de banque, les niveaux, les restitutions structurées et les questions de compréhension/mise en relation. Un test réel est nécessaire pour confirmer que les choix de listes, relations, difficulté et réponses acceptées sont pédagogiquement pertinents. Le profil de l'analyse ne garantit ni l'exhaustivité de sa lecture ni la justesse de Gemini. Aucun changement de modèle ni de facturation.
+
+Les modes de séance progressifs, la persistance des résultats, les révisions ciblées et la collection de récompenses restent à développer après validation.

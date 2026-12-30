@@ -185,14 +185,22 @@ function environnement() {
         let contenuBanque = null;
         if (banque) {
           const cibles = JSON.parse(requete.contents[0].parts[0].text.split("CIBLES_JSON:\n")[1]);
-          assert(cibles.length >= 1 && cibles.length <= 5, "Petits lots de connaissances");
+          assert(cibles.filter(c=>c.formatsDemandes.length).length >= 1 && cibles.filter(c=>c.formatsDemandes.length).length <= 5, "Petits lots de connaissances");
           contenuBanque = {questions:cibles.flatMap(c=>c.formatsDemandes.map(f=>{
             const guidee=f==="guidee";
-            return {principale:c.cible,liees:[c.cible],type:guidee?"qcm":"court",niveau:guidee?1:2,
-              operation:c.operations[0],question:(guidee?"Choix fictif : ":"Restitution fictive : ")+c.enonce+" ?",
+            const liaison=!guidee && f==="autonome" && c.objectifAutonome==="liaison";
+            const raison=!guidee && f==="autonome" && c.objectifAutonome==="raisonnement";
+            const appui=liaison ? cibles.find(a=>a.cible===c.appuisAutorises[0]) : null;
+            const numero=crypto.createHash("sha256").update(c.enonce).digest("hex").slice(0,12);
+            const elements = [{attendu:c.reponseIndicative,variantes:[]}];
+            if (appui) elements.push({attendu:appui.reponseIndicative,variantes:[]});
+            const demarche=guidee?"reconnaitre":liaison?"comparer":raison?(c.operations.includes("comprendre")?"expliquer":"appliquer"):"restituer";
+            const amorce=guidee?"Choix fictif":liaison?"Compare les faits":raison?(demarche==="appliquer"?"Applique la règle":"Explique les faits"):"Restitution fictive";
+            return {principale:c.cible,liees:appui?[c.cible,appui.cible]:[c.cible],type:guidee?"qcm":"court",niveau:3,
+              operation:"appliquer",demarche,question:amorce+" : "+numero+" ?",
               choix:guidee?[c.reponseIndicative,"Distracteur fictif A","Distracteur fictif B"]:[],
-              correctes:guidee?[0]:[],reponsesAcceptees:guidee?[]:[c.reponseIndicative],
-              elementsAttendus:[{attendu:c.reponseIndicative,variantes:[]}],explication:"Explication fictive : "+c.enonce};
+              correctes:guidee?[0]:[],reponsesAcceptees:guidee?[]:[elements.map(e=>e.attendu).join(", ")],
+              elementsAttendus:elements,explication:"Explication fictive : "+c.enonce};
           }))};
           if (pannes.banque) contenuBanque=pannes.banque(contenuBanque,cibles);
         }
@@ -211,12 +219,12 @@ function environnement() {
     ? JSON.parse(JSON.stringify(contexte.appelerTest(action, donnees)))
     : JSON.parse(contexte.doPost({ postData: { contents: JSON.stringify({ ...donnees, action }) } }).getContent());
   return {
-    appeler, dossiers, entree, quiz, archives, pannes, requetes, props,
+    appeler, dossiers, entree, quiz, archives, pannes, requetes, props, contexte,
     simulerPendantGemini: callback => { pendantGemini = callback; }
   };
 }
 
-const { appeler, dossiers, entree, quiz, archives, pannes, requetes, props, simulerPendantGemini } = environnement();
+const { appeler, dossiers, entree, quiz, archives, pannes, requetes, props, contexte, simulerPendantGemini } = environnement();
 const connexion = () => appeler("connexion", { codeAcces: "code fictif" }).jeton;
 const jeton = connexion();
 const autreJeton = connexion();
@@ -589,6 +597,16 @@ const lotBanque = (id=cours.id, token=jeton) => appeler("genererBanqueLot",{jeto
 assert.equal(etatBanque(cours.id,"invalide").erreur,"SESSION_INVALIDE");
 assert.equal(lotBanque(crypto.randomUUID()).erreur,"COURS_INTROUVABLE");
 const avantBanque = requetes.length, ancienQuiz = fichier.getBlob().getDataAsString();
+// Un vrai déploiement peut déjà avoir une banque v1 complète. Ne pas l'écraser
+// et ne pas changer son lien tant que la nouvelle banque n'est pas complète.
+const empreinteV1=crypto.createHash("sha256").update(fichierAnalyse.getBlob().getDataAsString()).digest("hex");
+const nomV1="Banque_"+cours.id+"_"+empreinteV1.slice(0,20)+".json";
+const texteBanqueV1=JSON.stringify({schema:1,type:"banque-questions",coursId:cours.id,empreinteAnalyse:empreinteV1,questions:[{question:"Ancienne question fictive"}]});
+const ancienneBanque=sources.createFile(nomV1,texteBanqueV1,"application/json");
+const lienV1={schema:1,fichierId:ancienneBanque.getId(),complete:true,empreinteAnalyse:empreinteV1};
+const manifesteAvant=JSON.parse(fichierCours.getBlob().getDataAsString());
+fichierCours.setContent(JSON.stringify({...manifesteAvant,banqueQuestions:lienV1}));
+assert.equal(etatBanque().banque.schema,2);
 assert.equal(etatBanque().banque.nombreQuestions,0);
 assert.equal(etatBanque().banque.nombreObjectifs,4);
 assert.equal(requetes.length,avantBanque);
@@ -604,13 +622,16 @@ assert.equal(premierLotBanque.banque.questionsRejetees,2);
 assert.equal(premierLotBanque.banque.objectifsRestants,3);
 const fichierBanque=sources.fichiers.find(f=>f.getName()===premierLotBanque.banque.fichierNom);
 assert(fichierBanque);
+assert(fichierBanque.getName().endsWith("_v2.json"));
+assert.deepEqual(JSON.parse(fichierCours.getBlob().getDataAsString()).banqueQuestions,lienV1);
+assert.equal(ancienneBanque.getBlob().getDataAsString(),texteBanqueV1);
 const partielle=fichierBanque.getBlob().getDataAsString();
 // Réponse nulle ou quota : aucun effacement des précédents lots.
 pannes.banque=()=>({questions:[]});
 assert.equal(lotBanque().erreur,"BANQUE_GEMINI_INDISPONIBLE");
 pannes.banque=null;
 assert.equal(fichierBanque.getBlob().getDataAsString(),partielle);
-const diagnosticBanque=sources.fichiers.find(f=>f.getName()==="Diagnostic_Banque_Questions.json"&&!f.isTrashed());
+const diagnosticBanque=sources.fichiers.find(f=>f.getName()==="Diagnostic_Banque_Questions_v2.json"&&!f.isTrashed());
 assert(diagnosticBanque);
 const repriseBanque=lotBanque();
 assert(repriseBanque.succes && repriseBanque.banque.complete);
@@ -620,6 +641,9 @@ assert.equal(repriseBanque.banque.guidees,2);
 assert.equal(repriseBanque.banque.autonomes,2);
 const banqueFinale=JSON.parse(fichierBanque.getBlob().getDataAsString());
 assert.equal(new Set(banqueFinale.questions.map(q=>q.id)).size,4);
+assert(banqueFinale.questions.every(q=>q.niveau===1 && q.operation==="memoriser"),"Les niveaux et opérations inventés par Gemini ne font pas foi");
+assert.equal(ancienneBanque.getBlob().getDataAsString(),texteBanqueV1);
+assert(!ancienneBanque.isTrashed());
 assert.deepEqual(banqueFinale.questions.filter(q=>q.type==="qcm").map(q=>q.correctes[0]),[0,1]);
 assert(banqueFinale.questions.every(q=>q.elementsAttendus.length && q.connaissancesIds.includes(q.principaleId)));
 assert.equal(ancienQuiz,fichier.getBlob().getDataAsString());
@@ -664,12 +688,55 @@ assert.equal(resumeDense.nombreQuestions,47);
 assert.equal(resumeDense.essentiellesDeuxFormats,23);
 assert.equal(resumeDense.connaissancesCouvertes,24);
 assert.equal(resumeDense.essentiellesVisuelles,1);
+assert.equal(resumeDense.objectifsRaisonnement,1);
+assert.equal(resumeDense.questionsRaisonnement,1);
+assert.equal(resumeDense.questionsLiees,1);
+assert.equal(resumeDense.niveaux[2],1);
 assert.equal(requetes.length,avantBanqueDense+5);
 const fichierBanqueDense=denseDossier.fichiers.find(f=>f.getName()===resumeDense.fichierNom);
 const banqueDense=JSON.parse(fichierBanqueDense.getBlob().getDataAsString());
 const visuelle=dense.analyse.analyse.notions[0].connaissances.find(c=>c.supportVisuel==="necessaire").id;
 assert(!banqueDense.questions.some(q=>q.connaissancesIds.includes(visuelle)));
-console.log("OK — banque persistante, 47 questions, couverture, exclusions visuelles, reprises et première banque intacte");
+console.log("OK — banque v2 persistante, 47 questions, couverture, liaison, exclusions visuelles, reprises et première banque intacte");
+
+// Contrôles de qualité sur des faits fictifs, sans copier le cours réel.
+const c1={id:"c1",notionId:"n1",notion:"Villes fictives",enonce:"Les trois capitales sont Aster, Brume et Cristal.",questionCible:"Quels sont les trois noms des capitales ?",reponseCible:"Aster, Brume et Cristal",importance:"essentielle",operations:["memoriser"],supportVisuel:"non"};
+const c2={...c1,id:"c2",notionId:"n2",enonce:"Le commerce se déroule dans les marchés et les artisans proposent leurs objets.",questionCible:"Pourquoi les villes sont-elles des carrefours commerciaux ?",reponseCible:"Marchés et artisans",operations:["memoriser","comprendre"]};
+const faits=new Map([[c1.id,c1],[c2.id,c2]]);
+const plan=contexte.planQualiteBanque_([c1,c2]);
+const qListe={type:"court",principaleId:"c1",connaissancesIds:["c1"],question:"Cite les trois capitales.",demarche:"restituer",operation:"memoriser",niveau:2,
+  choix:[],correctes:[],reponsesAcceptees:["Aster, Brume et Cristal"],elementsAttendus:[{attendu:"Aster",variantes:[]},{attendu:"Brume",variantes:[]},{attendu:"Cristal",variantes:[]}],explication:"Les trois capitales sont Aster, Brume et Cristal."};
+const verifierQualite=q=>contexte.verifierQuestionBanque_(q,faits,plan);
+verifierQualite(qListe);
+assert.throws(()=>verifierQualite({...qListe,question:"Cite les trois capitales parmi Aster, Brume et Cristal."}),/dévoilé/);
+assert.throws(()=>verifierQualite({...qListe,reponsesAcceptees:["Aster",...qListe.reponsesAcceptees]}),/partielle/);
+assert.throws(()=>verifierQualite({...qListe,reponsesAcceptees:["Aster et Brume",...qListe.reponsesAcceptees]}),/partielle/);
+assert.equal(contexte.nombreListeSourceBanque_({...c1,questionCible:"Quelles sont les capitales ?"}),3);
+assert.equal(contexte.nombreListeSourceBanque_({...c1,questionCible:"Pourquoi les villes sont importantes ?"}),0);
+assert.equal(contexte.nombreListeSourceBanque_({...c1,questionCible:"Quels éléments sont cités ?",reponseCible:"Aster, Brume et Cristal (exemples A, B)"}),3);
+const brutListe={...qListe,principale:1,liees:[1],reponsesAcceptees:["Aster","Aster, Brume et Cristal"]};
+const convertie=contexte.convertirQuestionBanque_(brutListe,[{c:c1,restants:["autonome"]}],faits,plan,0);
+assert.deepEqual([...convertie.reponsesAcceptees],["Aster, Brume et Cristal"]);
+assert.throws(()=>verifierQualite({...qListe,reponsesAcceptees:["Aster et Brume"]}),/complète/);
+assert.throws(()=>verifierQualite({...qListe,elementsAttendus:qListe.elementsAttendus.slice(0,2)}),/insuffisamment/);
+assert.throws(()=>verifierQualite({...qListe,niveau:3}),/Démarche/);
+const qRaison={...qListe,principaleId:"c2",connaissancesIds:["c2"],question:"Explique pourquoi ces villes jouent un rôle économique.",demarche:"expliquer",operation:"comprendre",niveau:2,reponsesAcceptees:["Les artisans vendent leurs objets dans les marchés."],elementsAttendus:[{attendu:"marchés",variantes:[]},{attendu:"artisans",variantes:[]}]};
+verifierQualite(qRaison);
+assert.throws(()=>verifierQualite({...qRaison,question:"Comment s'appelle le lieu de commerce ?",elementsAttendus:[{attendu:"marchés",variantes:[]}]}),/vraie consigne/);
+assert.throws(()=>verifierQualite({...qRaison,demarche:"restituer",operation:"memoriser"}),/compréhension/);
+assert.throws(()=>verifierQualite({...qRaison,demarche:"appliquer",operation:"appliquer",niveau:3,question:"Applique la règle."}),/Application non attestée/);
+// Une synthèse peut faire appel à une connaissance située dans le lot suivant.
+const eloignes=Array.from({length:6},(_,i)=>({...c1,id:"e"+i,notionId:i===0||i===5?"commune":"n"+i,
+  questionCible:"Que faut-il retenir de cette information ?",enonce:"Fait fictif "+i,reponseCible:"Élément "+i}));
+const lotEloigne=contexte.choisirLotBanque_(eloignes,[]);
+assert.equal(lotEloigne.filter(x=>x.restants.length).length,5);
+assert.equal(lotEloigne.length,6);
+assert.equal(lotEloigne[5].c.id,"e5");
+assert.equal(lotEloigne[5].restants.length,0);
+const carteEloignee=new Map(eloignes.map(c=>[c.id,c]));
+const planEloigne=contexte.planQualiteBanque_(eloignes);
+assert.throws(()=>contexte.convertirQuestionBanque_({principale:6},lotEloigne,carteEloignee,planEloigne,0),/simple appui/);
+console.log("OK — liste complète, réponse dévoilée, correction partielle, difficulté réelle et compréhension contrôlées");
 
 
 console.log("OK — analyse enrichie, validation de couverture, réanalyse isolée et reprise");

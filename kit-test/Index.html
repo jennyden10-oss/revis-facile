@@ -115,7 +115,7 @@
 
 <details class="carte" id="diagnosticAnalyse">
   <summary>Test — Analyse pédagogique des cours</summary>
-  <p>Mettre à jour un cours archivé ou constituer sa banque de questions sans rescanner ses photos. Les questionnaires existants ne sont pas modifiés.</p>
+  <p>Mettre à jour un cours archivé ou constituer sa banque améliorée (v2) sans rescanner ses photos. Les questionnaires existants ne sont pas modifiés.</p>
   <button type="button" id="listerCoursAnalyse">Afficher les cours archivés</button>
   <div id="listeCoursAnalyse"></div>
   <p id="messageAnalyse" role="status"></p>
@@ -1061,14 +1061,18 @@ async function afficherCoursAnalyseTest() {
       };
       const boutonBanque = document.createElement("button");
       boutonBanque.type = "button";
-      boutonBanque.textContent = "Créer / compléter la banque";
+      boutonBanque.textContent = "Créer / compléter la banque améliorée";
       const statutBanque = document.createElement("span");
       statutBanque.style.display = "block";
       function montrerBanque(b) {
-        statutBanque.textContent = "Banque : " + b.nombreQuestions + " question(s), "
+        if (b.schema !== 2) throw new Error("Le serveur TEST n’est pas à jour (banque v2 attendue).");
+        statutBanque.textContent = "Banque v2 : " + b.nombreQuestions + " question(s), "
           + b.connaissancesCouvertes + "/" + b.connaissancesTextuelles + " connaissances couvertes ; "
           + b.essentiellesDeuxFormats + "/" + b.essentiellesTextuelles + " essentielles avec deux formats."
           + " " + b.guidees + " guidées, " + b.autonomes + " autonomes."
+          + " Niveaux 1/2/3 : " + b.niveaux.join(" / ") + "."
+          + " " + b.questionsRaisonnement + " compréhension/application, dont "
+          + b.questionsLiees + " mises en relation ; " + b.restitutionsStructurees + " restitutions structurées."
           + (b.visuellesNonInterrogeables ? " " + b.visuellesNonInterrogeables + " connaissances nécessitent un document." : "");
         boutonBanque.textContent = b.complete ? "Vérifier la banque" : "Compléter la banque";
       }
