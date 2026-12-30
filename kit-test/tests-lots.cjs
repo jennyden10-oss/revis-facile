@@ -1358,6 +1358,17 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert.match(page.lire("personnalisationAccueil").textContent,/Potion/);
   page.contexte.retourAccueilRevision();
   assert(page.lire("collectionRevision").hidden && !page.lire("accueilRevision").hidden);
+  assert(!page.lire("navigationPrincipale").hidden);
+  page.contexte.ouvrirCollection();
+  await new Promise(setImmediate);
+  page.contexte.choisirCategorieCollection("lieu");
+  assert(page.lire("mesCollections").children[0].hidden);
+  assert(!page.lire("mesCollections").children[2].hidden);
+  assert(page.lire("mesCollections").children[2].children[1].children.every(c=>c.children[0].children[0].src.endsWith(".webp")));
+  page.contexte.ouvrirAjoutCours();
+  assert(!page.lire("ecranAjout").hidden && page.lire("accueilRevision").hidden && page.lire("collectionRevision").hidden);
+  page.contexte.retourAccueilRevision();
+  assert(page.lire("ecranAjout").hidden && !page.lire("accueilRevision").hidden);
   if (kit || preprodPath) {
     if (preprodPath) assert.equal(page.lire("diagnosticAnalyse").hidden, false);
     await page.lire("listerCoursAnalyse").listeners.click();
@@ -1377,6 +1388,8 @@ async function testerInterface(kit = false, preprodPath = null) {
     assert.match(page.lire("messageAnalyse").textContent, /Banque enregistrée/);
     assert.match(autreLigne.children[4].textContent, /2 question/);
   }
+  page.contexte.ouvrirAjoutCours();
+  assert(!page.lire("ecranAjout").hidden);
   page.lire("photosCours").files = fichiers;
   page.lire("photosCours").listeners.change();
   assert.match(page.lire("nombrePhotos").textContent, /^2 photos/);
@@ -1470,6 +1483,13 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert(!historiques.some(a=>a.action==="genererQuiz" || a.action==="validerTitre"));
   assert.equal(requetes.slice(requetesApresCreation).filter(r=>r.contents[0].parts.length>1).length,0,"Aucune réanalyse de photo");
   const ligne=page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===nouveauCours.id);
+  assert(ligne.children[3].hidden && ligne.children[3].textContent==="","Pas de compteur superflu sous un cours prêt");
+  assert(ligne.children[1].hidden && ligne.children[2].hidden);
+  ligne.children[4].onclick();
+  assert(!ligne.children[1].hidden && !ligne.children[2].hidden);
+  ligne.children[4].onclick();
+  assert(ligne.children[1].hidden);
+  ligne.children[4].onclick();
   ligne.children[1].onclick();
   assert.equal(page.lire("nouveauTitre").value, "Révision des fractions");
   page.lire("nouveauTitre").value = "Fractions, révision finale";
@@ -1477,6 +1497,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert.match(page.lire("messageRenommage").textContent, /Cours renommé/);
   assert(listerCours().some(c=>c.id===nouveauCours.id && c.titre==="Fractions, révision finale"));
   const ligneRenommee=page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===nouveauCours.id);
+  ligneRenommee.children[4].onclick();
   ligneRenommee.children[2].onclick();
   assert.match(page.lire("confirmationSuppression").textContent, /Fractions, révision finale/);
   assert.match(page.lire("detailSuppression").textContent,/résultats/);
@@ -1562,6 +1583,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   const ligneCours = page.lire("listeCoursRevision").children.find(l=>l.dataset.coursId===cours.id);
   assert(ligneCours && !ligneCours.children[0].disabled);
   ligneCours.children[0].onclick();
+  assert(page.lire("navigationPrincipale").hidden);
   await new Promise(setImmediate); // laisser finir le chargement de la progression
   assert.equal(page.lire("accueilRevision").hidden,true);
   assert.equal(page.lire("choixModeRevision").hidden,false);

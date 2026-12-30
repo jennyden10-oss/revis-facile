@@ -173,3 +173,10 @@ Copier kit-test/Code.gs dans le projet TEST existant et mettre à jour le même 
 6. Renommer puis supprimer uniquement un cours fictif dont les résultats ont été sauvegardés. Les gouttes et la collection doivent rester intactes. Dans Archives, vérifier la présence de Collection_RevisFacile.json à côté du dossier des cours. Ne pas modifier ce fichier ni la propriété COLLECTION_FICHIER_ID.
 
 La confirmation de l'enregistrement de la tentative et celle des gouttes sont liées. Si une écriture du registre échoue, l'application demande une reprise du même enregistrement sans gonfler les gains. Les essais simulés n'utilisent ni Drive réel ni Gemini.
+
+
+## Étape 8 — Vérifier la présentation
+
+La préproduction reçoit application.html, les illustrations/ WebP, la page de configuration et le manifeste turquoise. Le Code.gs de l'étape 7 reste inchangé ; ni nouveau déploiement Apps Script ni nouvel APK pour le site préproduction. Si l'on utilise directement la page intégrée Apps Script, son Index.html doit être actualisé séparément et charge les illustrations HTTPS de la préproduction.
+
+Une simple visite suffit pour le premier contrôle : ouvrir le site ou l'APK, naviguer entre Mes cours, Ajouter et Collection, ouvrir un cours existant et revenir. Le décor et le compagnon choisis doivent être présents, les cours prêts sans compteur et les actions de gestion derrière les trois points. Vérifier la lisibilité à la taille du téléphone. Les tests fonctionnels simulés sont à nouveau réussis ; le rendu Chromium local n'a pas pu être capturé. Aucun nouveau questionnaire à créer pour cette vérification de présentation.

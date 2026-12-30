@@ -16,8 +16,8 @@ interface = interface.replace(
     + '\n  <script src="./application-config.js"></script>',
 )
 interface = interface.replace(
-    "<h1>Révis'Facile 📚</h1>",
-    "<h1>Révis'Facile · Préproduction</h1>",
+    "<h1>Révis’Facile</h1>",
+    "<h1>Révis’Facile <span class=\"marque-test\">TEST</span></h1>",
 )
 # Le diagnostic est partagé avec le kit TEST, mais masqué dans l'application
 # normale. La configuration et le transport HTTP restent propres à GitHub Pages.
@@ -30,7 +30,7 @@ def remplacer_unique(texte, ancien, nouveau):
 
 panneau = re.search(r'<details class="carte" id="diagnosticAnalyse">[\s\S]*?</details>', kit).group()
 panneau = panneau.replace('id="diagnosticAnalyse">', 'id="diagnosticAnalyse" hidden>')
-ancre = '</div>\n\n\n<section class="carte" id="collectionRevision" hidden>'
+ancre = '</div>\n\n\n<section id="ecranAjout" class="carte" hidden>'
 interface = remplacer_unique(interface, ancre, panneau + '\n\n' + ancre)
 interface = remplacer_unique(interface, '["listeQuiz", "reponsesQuiz", "correctionQuiz"]',
     '["listeQuiz", "reponsesQuiz", "correctionQuiz", "listeCoursAnalyse"]')
@@ -61,6 +61,9 @@ fichiers = {
 }
 for nom in ("manifest.json", "sw.js", "icone-192.png", "icone-512.png"):
     fichiers[nom] = (racine / nom).read_bytes()
+
+for illustration in sorted((racine / "illustrations").glob("*.webp")):
+    fichiers["illustrations/" + illustration.name] = illustration.read_bytes()
 
 with ZipFile(dossier / "revis-facile-preproduction.zip", "w") as archive:
     for nom, contenu in fichiers.items():
