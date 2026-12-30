@@ -1273,7 +1273,7 @@ function questionUtilisableSeance_(q) {
   });
 }
 
-function construireSeance_(banque, connaissances, mode, precedents = [], hasard = Math.random) {
+function construireSeance_(banque, connaissances, mode, precedents = [], hasard = Math.random, suivi = null) {
   if (!MODES_REVISION.includes(mode)) throw erreurLot_("MODE_REVISION_INVALIDE");
   if (!Array.isArray(precedents) || precedents.length > 30 ||
       precedents.some(id => typeof id !== "string" || !/^q-[a-f0-9]{32}$/.test(id))) {
@@ -1290,7 +1290,17 @@ function construireSeance_(banque, connaissances, mode, precedents = [], hasard 
   const borne = mode === "decouverte" ? Math.min(8, Math.max(5, Math.ceil(nombreEssentielles / 3))) :
     mode === "entrainement" ? Math.min(12, Math.max(8, Math.ceil(uniques / 2))) :
     Math.min(20, Math.max(12, Math.ceil(uniques * 0.8)));
-  const objectif = Math.min(uniques, borne);
+  // Étape 6 : les résultats déjà enregistrés guident uniquement l'entraînement.
+  // Une séance initiale sans historique garde la progression guidée/autonome d'origine.
+  const personnalisee = mode === "entrainement" && Array.isArray(suivi) && suivi.some(c => c.tentatives > 0);
+  const etats = new Map(personnalisee ? suivi.map(c => [c.id,c]) : []);
+  const statut = id => etats.get(id)?.statut || "nouveau";
+  const rangs = {revoir:0,consolider:1,nouveau:2,autonomie:3};
+  const rang = id => rangs[statut(id)] ?? rangs.nouveau;
+  const travailRestant = personnalisee && pool.some(q => statut(q.principaleId) !== "autonomie");
+  // Quand tout est déjà réussi en autonomie, faire un rappel court.
+  // Sinon, ne pas remplir artificiellement la série de connaissances acquises.
+  const objectif = Math.min(uniques, borne, personnalisee && !travailRestant ? 5 : borne);
   const nombreGuidees = mode === "decouverte" ? objectif : mode === "entrainement" ?
     (objectif > 1 ? Math.max(1, Math.floor(objectif * 0.4)) : 0) : Math.floor(objectif * 0.2);
   const selection = [], couvertes = new Set(), notions = new Map(), formats = new Set();
@@ -1303,7 +1313,9 @@ function construireSeance_(banque, connaissances, mode, precedents = [], hasard 
       q.elementsAttendus.some(e => motsBanque_(e.attendu).length >= 12 &&
         entreeDevoileeBanque_(s.question, e.attendu)));
   function prendre(guidee) {
-    const candidats = pool.filter(q => (guidee === null || estGuidee(q) === guidee) && compatible(q));
+    const rappels = selection.filter(q => statut(q.principaleId) === "autonomie").length;
+    const candidats = pool.filter(q => (guidee === null || estGuidee(q) === guidee) && compatible(q) &&
+      (!personnalisee || !travailRestant || statut(q.principaleId) !== "autonomie" || rappels < 3));
     const priorite = q => {
       const c = cibles.get(q.principaleId);
       return (c?.importance === "essentielle" ? 100 : 0) + (notions.has(c?.notionId) ? 0 : 35)
@@ -1311,7 +1323,34 @@ function construireSeance_(banque, connaissances, mode, precedents = [], hasard 
         + (mode === "evaluation" ? (q.operation !== "memoriser" ? 25 : 0) + (q.elementsAttendus.length > 1 ? 8 : 0) : 0)
         + (formats.has(q.type) ? 0 : 4) + (alea.get(q.id) || 0);
     };
-    candidats.sort((a, b) => priorite(b) - priorite(a));
+    if (personnalisee) {
+      const guideesChoisies = selection.filter(estGuidee).length;
+      const derniere = id => Date.parse(etats.get(id)?.dernierEnregistrement || "") || 0;
+      const importance = id => Number(cibles.get(id)?.importance === "essentielle");
+      const formatSouhaite = q => {
+        switch (statut(q.principaleId)) {
+          case "revoir": return true; // reprendre appui avant de restituer
+          case "consolider": return false; // tester la restitution indépendante
+          case "autonomie": return false;
+          default: return guideesChoisies < nombreGuidees;
+        }
+      };
+      const formatAdapte = q => Number(estGuidee(q) === formatSouhaite(q));
+      // Une question liée peut empêcher de poser une question distincte
+      // sur une autre cible prioritaire. À format égal, privilégier la cible seule.
+      const appuisPrioritaires = q => q.connaissancesIds.filter(id =>
+        id !== q.principaleId && rang(id) <= rang(q.principaleId)).length;
+      candidats.sort((a,b) => {
+        const ai=a.principaleId, bi=b.principaleId;
+        return rang(ai)-rang(bi) ||
+          importance(bi)-importance(ai) ||
+          derniere(ai)-derniere(bi) ||
+          (etats.get(ai)?.tentatives || 0)-(etats.get(bi)?.tentatives || 0) ||
+          formatAdapte(b)-formatAdapte(a) ||
+          appuisPrioritaires(a)-appuisPrioritaires(b) ||
+          priorite(b)-priorite(a);
+      });
+    } else candidats.sort((a, b) => priorite(b) - priorite(a));
     const q = candidats[0];
     if (!q) return false;
     selection.push(q);
@@ -1323,8 +1362,12 @@ function construireSeance_(banque, connaissances, mode, precedents = [], hasard 
   }
   // Réserver d'abord les restitutions et raisonnements, puis les questions
   // guidées. Les montrer ensuite dans l'ordre pédagogique inverse.
-  for (let i = 0; i < objectif - nombreGuidees; i++) if (!prendre(false)) break;
-  for (let i = 0; i < nombreGuidees; i++) if (!prendre(true)) break;
+  if (!personnalisee) {
+    for (let i = 0; i < objectif - nombreGuidees; i++) if (!prendre(false)) break;
+    for (let i = 0; i < nombreGuidees; i++) if (!prendre(true)) break;
+  }
+  // L'ordre de sélection personnalisé est celui des besoins ; l'ordre de
+  // présentation reste QCM puis écrit, du plus simple au plus difficile.
   while (selection.length < objectif && prendre(null)) {}
   selection.sort((a, b) => Number(estGuidee(b)) - Number(estGuidee(a)) || a.niveau - b.niveau);
   if (!selection.length) throw erreurLot_("BANQUE_NON_PRETE");
@@ -1340,7 +1383,9 @@ function construireSeance_(banque, connaissances, mode, precedents = [], hasard 
     if (q.type === "qcm") appliquerEquilibreQcm_(copie, positionQcm++);
     return copie;
   });
-  return { questions: copieQuestions, reprises, couverture: {
+  const personnalisation = personnalisee ? {revoir:0,consolider:0,nouveau:0,autonomie:0} : null;
+  if (personnalisation) selection.forEach(q => personnalisation[statut(q.principaleId)]++);
+  return { questions: copieQuestions, reprises, ...(personnalisation ? {personnalisation} : {}), couverture: {
     connaissances: couvertes.size,
     essentielles: [...couvertes].filter(id => cibles.get(id)?.importance === "essentielle").length,
     essentiellesTextuelles: connaissances.filter(c => c.importance === "essentielle" && c.supportVisuel !== "necessaire").length
@@ -1598,7 +1643,7 @@ function calculerProgressionCours_(connaissances, tentatives, empreinte) {
   // n'est pas assimilée à une réussite autonome indépendante.
   const suivi = new Map(connaissances.filter(c => c.supportVisuel !== "necessaire").map(c => [c.id, {
     id:c.id, notion:c.notion, questionCible:c.questionCible, importance:c.importance,
-    statut:"nouveau", tentatives:0, reussitesAutonomes:0, dernierResultat:null
+    statut:"nouveau", tentatives:0, reussitesAutonomes:0, dernierResultat:null, dernierEnregistrement:null
   }]));
   for (const t of tentatives) {
     if (t.empreinteAnalyse !== empreinte) continue;
@@ -1607,6 +1652,7 @@ function calculerProgressionCours_(connaissances, tentatives, empreinte) {
       const c = suivi.get(r.principaleId);
       if (!c) continue;
       c.tentatives++;
+      c.dernierEnregistrement = t.enregistreeLe;
       c.dernierResultat = r.correcte ? "correcte" : r.partielle ? "partielle" : "incorrecte";
       if (!r.correcte) c.statut = "revoir";
       else if (!r.reprise && formatBanque_(r.type) === "autonome") {
@@ -1640,12 +1686,16 @@ function progressionCours_(donnees) {
 function preparerSeance_(donnees) {
   const ctx = contexteSeance_(donnees.coursId);
   let precedents = donnees.precedents ?? [];
-  if (Array.isArray(precedents) && !precedents.length && MODES_REVISION.includes(donnees.mode)) {
-    const historique = lireTentativesCours_(ctx.dossier,donnees.coursId).tentatives;
-    const derniere = historique.reverse().find(t => t.mode === donnees.mode && t.empreinteAnalyse === ctx.empreinte);
+  const lireHistorique = donnees.mode === "entrainement" ||
+    (Array.isArray(precedents) && !precedents.length && MODES_REVISION.includes(donnees.mode));
+  const historique = lireHistorique ? lireTentativesCours_(ctx.dossier,donnees.coursId).tentatives : [];
+  if (Array.isArray(precedents) && !precedents.length) {
+    const derniere = historique.slice().reverse().find(t => t.mode === donnees.mode && t.empreinteAnalyse === ctx.empreinte);
     if (derniere) precedents = derniere.reponses.filter(r => !r.reprise).map(r => r.questionId);
   }
-  const serie = construireSeance_(ctx.banque, ctx.connaissances, donnees.mode, precedents);
+  const suivi = donnees.mode === "entrainement"
+    ? calculerProgressionCours_(ctx.connaissances,historique,ctx.empreinte).connaissances : null;
+  const serie = construireSeance_(ctx.banque, ctx.connaissances, donnees.mode, precedents, Math.random, suivi);
   const quiz = {
     id: Utilities.getUuid(), titre: ctx.manifeste.cours.titre,
     coursId: donnees.coursId, empreinteAnalyse: ctx.empreinte, mode: donnees.mode, ...serie

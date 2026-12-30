@@ -953,6 +953,15 @@ assert.deepEqual(confirme.resultat.reprises,{total:2,correctes:2,partielles:0});
 assert.deepEqual(sauvegarder(planTest.planTentative,[]).resultat,confirme.resultat);
 assert.equal(progression().progression.nombreTentatives,1);
 assert.deepEqual(progression().progression.synthese,{total:2,autonomie:0,consolider:2,revoir:0,nouveau:0});
+// Le mode entraînement relit les résultats réellement enregistrés (pas de
+// statut envoyé par le navigateur) : les réussites après reprise deviennent
+// des objectifs de restitution autonome lors d'une nouvelle séance.
+const planConsolide=seance(cours.id,"entrainement").quiz;
+assert.deepEqual(planConsolide.personnalisation,{revoir:0,consolider:2,nouveau:0,autonomie:0});
+assert(planConsolide.questions.every(q=>!estGuidee(q)));
+assert(!seance(cours.id,"decouverte").quiz.personnalisation);
+assert(!seance(cours.id,"evaluation").quiz.personnalisation);
+
 const planAutonomie=seance(cours.id,"evaluation").quiz;
 const resultatAutonomie=sauvegarder(planAutonomie.planTentative,planAutonomie.questions.map(bonneReponse));
 assert(resultatAutonomie.succes && !resultatAutonomie.dejaEnregistree);
@@ -969,6 +978,58 @@ const nouvelleAnalyse = contexte.calculerProgressionCours_(contexte.contexteSean
 assert.equal(nouvelleAnalyse.synthese.nouveau,2,"Ne pas mélanger deux analyses");
 console.log("OK — plans et reçus signés, réponse Unicode, sauvegarde idempotente, échecs Drive, scores et acquis");
 
+// Étape 6 : fixture équilibrée, indépendante de la richesse aléatoire
+// de la banque réelle. Les 24 cibles disposent des deux formats.
+const ciblesAdaptation=Array.from({length:24},(_,i)=>({
+  id:"cible-"+i,notionId:"notion-"+i,notion:"Notion "+i,questionCible:"Repère "+i,
+  importance:i===0?"complementaire":"essentielle",supportVisuel:"non"
+}));
+const banqueAdaptation={questions:ciblesAdaptation.flatMap((c,i)=>[true,false].map((guidee,j)=>({
+  id:"q-"+(i*2+j+1).toString(16).padStart(32,"0"),principaleId:c.id,connaissancesIds:[c.id],
+  type:guidee?"qcm":"court",question:(guidee?"Choisis":"Indique")+" le repère "+i,
+  choix:guidee?["A","B","C"]:[],correctes:guidee?[0]:[],reponsesAcceptees:guidee?[]:["A"],
+  niveau:guidee?1:2,demarche:"restituer",operation:"memoriser",elementsAttendus:[{attendu:"A",variantes:[]}]
+})))};
+const statutMixte=i=>i<5?"revoir":i<11?"consolider":i<16?"nouveau":"autonomie";
+const suiviAdaptation=fonction=>ciblesAdaptation.map((c,i)=>({
+  id:c.id,statut:fonction(i),tentatives:fonction(i)==="nouveau"?0:1,
+  dernierEnregistrement:fonction(i)==="nouveau"?null:new Date(Date.UTC(2026,0,i+1)).toISOString()
+}));
+const adapter=(suivi,mode="entrainement",banque=banqueAdaptation,precedents=[])=>JSON.parse(JSON.stringify(
+  contexte.construireSeance_(banque,ciblesAdaptation,mode,precedents,()=>0.5,suivi)
+));
+const mixte=adapter(suiviAdaptation(statutMixte));
+assert.deepEqual(mixte.personnalisation,{revoir:5,consolider:6,nouveau:1,autonomie:0});
+assert.equal(mixte.questions.length,12);
+assert(mixte.questions.some(q=>q.principaleId==="cible-0"),"Une erreur complémentaire reste prioritaire");
+assert(mixte.questions.filter(q=>statutMixte(Number(q.principaleId.split("-")[1]))==="revoir").every(estGuidee));
+assert(mixte.questions.filter(q=>statutMixte(Number(q.principaleId.split("-")[1]))==="consolider").every(q=>!estGuidee(q)));
+assert.equal(new Set(mixte.questions.map(q=>q.principaleId)).size,12);
+assert(mixte.questions.slice(0,mixte.questions.filter(estGuidee).length).every(estGuidee));
+assert.equal(mixte.reprises.length,12);
+assert(mixte.reprises.every(r=>r.questionId!==r.variante.id));
+const peuARetravailler=adapter(suiviAdaptation(i=>i===0?"revoir":i===1?"consolider":"autonomie"));
+assert.deepEqual(peuARetravailler.personnalisation,{revoir:1,consolider:1,nouveau:0,autonomie:3});
+assert.equal(peuARetravailler.questions.length,5,"Ne pas remplir la série de rappels");
+const toutAcquis=adapter(suiviAdaptation(()=>"autonomie"));
+assert.deepEqual(toutAcquis.personnalisation,{revoir:0,consolider:0,nouveau:0,autonomie:5});
+assert(toutAcquis.questions.every(q=>!estGuidee(q)));
+assert.deepEqual(toutAcquis.questions.map(q=>q.principaleId),["cible-1","cible-2","cible-3","cible-4","cible-5"],"Rappels essentiels les moins récents");
+for(const mode of ["decouverte","evaluation"]) {
+  const adapte=adapter(suiviAdaptation(statutMixte),mode),normal=adapter(null,mode);
+  assert.deepEqual(adapte,normal,"Les deux autres modes ne sont pas personnalisés");
+}
+const sansHistorique=adapter(suiviAdaptation(()=>"nouveau"));
+assert(!sansHistorique.personnalisation);
+assert.deepEqual(sansHistorique,adapter(null));
+const formatsManquants={questions:banqueAdaptation.questions.filter(q=>q.principaleId==="cible-0"?!estGuidee(q):q.principaleId==="cible-1"?estGuidee(q):true)};
+const secours=adapter(suiviAdaptation(i=>i===0?"revoir":i===1?"consolider":"autonomie"),"entrainement",formatsManquants);
+assert(secours.questions.some(q=>q.principaleId==="cible-0"&&!estGuidee(q)));
+assert(secours.questions.some(q=>q.principaleId==="cible-1"&&estGuidee(q)));
+assert.equal(corrections.length,nbCorrectionsSauvegarde);
+console.log("OK — entraînement personnalisé, priorité des états, formats adaptés, rappels limités, découverte et évaluation inchangées");
+
+
 
 
 
@@ -979,6 +1040,11 @@ console.log("OK — mise en corbeille, retour arrière, reprise et restauration"
 console.log("OK — sessions, limites, isolation, reprises, archivage et anciens questionnaires");
 
 async function testerInterface(kit = false, preprodPath = null) {
+  // Isoler chaque parcours simulé de l'historique des autres tests :
+  // début sans résultat, puis personnalisation après la première séance.
+  const testsArchive=contexte.dossierTentativesCours_(dossiersEssaiCours);
+  for (const f of testsArchive?.fichiers || []) f.setTrashed(true);
+
   const html = fs.readFileSync(preprodPath || path.join(dossierProjet, kit ? "kit-test/Index.html" : "index.html"), "utf8");
   const stockage = new Map();
   const fichiers = ["fractions-1", "fractions-2"].map(nom => new File(
@@ -1306,6 +1372,7 @@ async function testerInterface(kit = false, preprodPath = null) {
   assert.equal(enCours.mode,"entrainement");
   assert.equal(enCours.questions.length,2);
   assert.equal(page.lire("modeQuiz").textContent,"Entraînement");
+  assert(page.lire("personnalisationQuiz").hidden);
   assert.equal(page.lire("zoneQuiz").hidden,false);
   assert.equal(page.lire("choixModeRevision").hidden,true);
   assert.match(page.lire("progressionQuiz").textContent,/Question 1 sur 2/);
@@ -1371,7 +1438,22 @@ async function testerInterface(kit = false, preprodPath = null) {
   await new Promise(setImmediate);
   assert.equal(page.lire("choixModeRevision").hidden,false);
   assert(page.lire("listeHistoriqueCours").children.some(p=>/0\/2.*reprises 2\/2/.test(p.textContent)));
+  await page.contexte.lancerSeance("entrainement");
+  const adapte=page.contexte.quizEnCours;
+  assert.equal(adapte.personnalisation.consolider,2);
+  assert(adapte.questions.every(q=>!estGuidee(q)));
+  assert(!page.lire("personnalisationQuiz").hidden);
+  assert.match(page.lire("personnalisationQuiz").textContent,/2 à consolider/);
+  for(const q of adapte.questions) {
+    page.lire("reponseEcriteQuiz").value=q.reponsesAcceptees[0];
+    await corriger();await corriger();
+  }
+  await new Promise(setImmediate);
+  assert.equal(progression().progression.synthese.autonomie,2);
+  assert.equal(page.lire("messageSauvegardeQuiz").textContent,"✓ Résultat enregistré.");
+  page.contexte.retourDepuisQuiz();
   await page.contexte.lancerSeance("evaluation");
+  assert(page.lire("personnalisationQuiz").hidden);
   assert.equal(page.contexte.quizEnCours.mode,"evaluation");
   page.contexte.retourDepuisQuiz();
   await page.contexte.lancerSeance("decouverte");

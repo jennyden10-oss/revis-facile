@@ -132,3 +132,16 @@ Dans **Révis’Facile – TEST**, remplacer le contenu de `Code.gs` par celui d
 6. Essayer de nouveau une séance avec des réponses écrites correctes, vérifier les réussites en autonomie ; une réponse juste immédiatement après une correction reste à consolider. Une séance abandonnée avant la dernière réponse ne doit pas compter.
 
 Les simulations vérifient en plus les signatures, les scores recalculés, les erreurs avant et après écriture Drive, la reprise après rechargement et la séparation des anciennes analyses. Aucune donnée réelle ni IA réelle n'est utilisée par ces tests.
+
+
+## Étape 6 — Tester l'entraînement personnalisé
+
+Mettre à jour uniquement le `Code.gs` du projet TEST existant depuis `kit-test/Code.gs` et déployer une nouvelle version sur la même URL, sans réinstaller le kit. L'interface préproduction est mise à jour séparément ; le `Index.html` du kit n'est nécessaire que si l'on utilise la page directement hébergée par Apps Script.
+
+1. Revenir aux volcans, qui ont déjà des résultats sauvegardés. Si les trois connaissances sont à consolider, ouvrir **Entraînement** : la composition doit indiquer « 3 à consolider », avec des questions écrites si les trois variantes autonomes sont compatibles. Ne pas rescanner la leçon.
+2. Répondre aux questions sans consulter le cours et enregistrer. Les bonnes réponses écrites hors reprise doivent apparaître comme réussies en autonomie. Si une réponse est erronée et sa reprise échoue aussi, elle reste à revoir ; si la reprise réussit, elle reste à consolider.
+3. Revenir à l'entraînement. Vérifier la priorité des connaissances encore à revoir ou consolider, puis les rappels. Après réussite autonome de tout le petit cours, un entraînement de rappel reste possible.
+4. Sur une séquence longue disposant déjà de résultats divers, vérifier la composition : au plus douze cibles initiales, priorité aux erreurs puis consolidations puis connaissances nouvelles ; au plus trois rappels si d'autres connaissances restent à travailler. La sélection respecte les contraintes de compatibilité de la banque et peut donc être plus courte.
+5. Les modes Découverte et Avant l'évaluation conservent leur sélection générale. Les anciens questionnaires restent lisibles. Vérifier la persistance des scores et l'absence de doublons.
+
+Les tests automatisés couvrent le passage d'une reprise réussie à une restitution autonome, la hiérarchie des états, les formats absents, les rappels limités, l'absence d'historique et l'indépendance des deux autres modes. Les essais réels restent nécessaires pour juger la pertinence des questions.

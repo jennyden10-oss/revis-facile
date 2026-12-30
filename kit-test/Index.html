@@ -160,7 +160,7 @@
     🌱 Découverte <span>Reconnais les notions essentielles.</span>
   </button>
   <button type="button" class="bouton-mode-revision" id="modeEntrainement" onclick="lancerSeance('entrainement')">
-    💪 Entraînement <span>Des choix aux réponses écrites, avec des reprises si besoin.</span>
+    💪 Entraînement <span>Un entraînement adapté à tes résultats, avec des reprises si besoin.</span>
   </button>
   <button type="button" class="bouton-mode-revision" id="modeEvaluation" onclick="lancerSeance('evaluation')">
     🎯 Avant l’évaluation <span>Restitue, explique et vérifie tes connaissances sans le cours.</span>
@@ -209,7 +209,7 @@ function terminerSession(message = "", effacerStockage = true) {
   retourAccueilRevision();
   document.getElementById("listeCoursRevision").replaceChildren();
   document.getElementById("detailResultatQuiz").replaceChildren();
-  for (const id of ["modeQuiz", "consigneQuestionQuiz", "titreCoursRevision", "messageModeRevision"]) {
+  for (const id of ["modeQuiz", "personnalisationQuiz", "consigneQuestionQuiz", "titreCoursRevision", "messageModeRevision"]) {
     document.getElementById(id).textContent = "";
   }
   try {
@@ -376,6 +376,7 @@ async function ouvrirQuestionnaire(id) {
 <div class="carte" id="zoneQuiz" hidden>
   <button type="button" id="retourQuiz" class="retour-revision" onclick="retourDepuisQuiz()">← Retour</button>
   <p id="modeQuiz" class="statut-revision"></p>
+  <p id="personnalisationQuiz" class="statut-revision" hidden></p>
   <div id="contenuQuiz">
     <h2 id="titreQuiz"></h2>
     <p id="progressionQuiz"></p>
@@ -761,6 +762,12 @@ function afficherQuestionQuiz() {
   document.getElementById("zoneQuiz").hidden = false;
   if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
   document.getElementById("modeQuiz").textContent = quiz.mode ? LIBELLES_MODES[quiz.mode] : "";
+  const personnalisation = document.getElementById("personnalisationQuiz");
+  const p = quiz.mode === "entrainement" ? quiz.personnalisation : null;
+  const cibles = p ? [[p.revoir,"à revoir"],[p.consolider,"à consolider"],[p.nouveau,"à découvrir"],[p.autonomie,"en rappel"]]
+    .filter(([n]) => Number.isInteger(n) && n > 0).map(([n,label]) => n + " " + label) : [];
+  personnalisation.hidden = !cibles.length;
+  personnalisation.textContent = cibles.length ? "Séance personnalisée : " + cibles.join(" · ") : "";
   document.getElementById("contenuQuiz").hidden = false;
   document.getElementById("resultatQuiz").hidden = true;
   document.getElementById("titreQuiz").textContent = quiz.titre;
