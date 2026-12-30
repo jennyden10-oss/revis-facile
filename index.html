@@ -69,6 +69,22 @@
     .grille-progression-revision span { display: block; font-size: 12px; }
     #progressionCours { margin-top: 24px; }
     #progressionCours details { text-align: left; margin: 12px 0; }
+
+    .carte-collection-accueil { padding: 18px; }
+    #compteurGouttes, #totalCollection { color: #155e63; font-size: 22px; font-weight: bold; }
+    #personnalisationAccueil { font-size: 14px; color: #155e63; line-height: 1.5; }
+    #ouvrirCollection, #actualiserCollection { padding: 10px 14px; border: 1px solid #b9d8d5; border-radius: 10px; background: #e8f7f5; color: #155e63; cursor:pointer; }
+    .grille-collection { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:10px; }
+    .element-collection { border:1px solid #b9d8d5; border-radius:12px; padding:12px 6px; min-width:0; display:flex; flex-direction:column; align-items:center; gap:8px; background:#f6faf9; overflow-wrap:anywhere; }
+    .icone-collection {font-size:35px;line-height:1.2}
+    .element-collection button { border:1px solid #b9d8d5; border-radius:8px; background:#e8f7f5; color:#155e63; padding:8px 10px; }
+    .element-collection small { color:#53647b; }
+    #messageGainQuiz { color:#155e63; font-weight:bold; }
+    body[data-lieu-magique="lieu-clairiere"] {background:#e8f5ee}
+    body[data-lieu-magique="lieu-bibliotheque"] {background:#e8edf7}
+    body[data-lieu-magique="lieu-grotte"] {background:#e3f3f5}
+    body[data-lieu-magique="lieu-chateau"] {background:#eff1fb}
+    body[data-lieu-magique="lieu-jardin"] {background:#e4ecf7}
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -91,6 +107,12 @@
   </button>
   <p id="messageSession" role="status"></p>
 <div id="accueilRevision">
+<section class="carte carte-collection-accueil" aria-label="Ma collection">
+  <div id="compteurGouttes" aria-live="polite">💧 —</div>
+  <p id="personnalisationAccueil"></p>
+  <button type="button" id="ouvrirCollection" onclick="ouvrirCollection()">✨ Ma collection</button>
+</section>
+
 <section class="carte">
   <h2>📘 Mes cours</h2>
   <button type="button" id="actualiserCoursRevision" onclick="actualiserAccueil()">Actualiser</button>
@@ -145,6 +167,22 @@
 </details>
 
 </div>
+
+
+<section class="carte" id="collectionRevision" hidden>
+  <button class="retour-revision" type="button" onclick="retourAccueilRevision()">← Mes cours</button>
+  <h2>✨ Ma collection</h2>
+  <div id="totalCollection" aria-live="polite">💧 —</div>
+  <p id="prochainDeblocage"></p>
+  <details class="anciens-questionnaires">
+    <summary>Comment gagner des gouttes ?</summary>
+    <p>Pour chaque cours et chaque mode, ta première séance terminée de la journée rapporte 5 gouttes, plus 1 par bonne réponse initiale et 1 par reprise réussie. Chaque connaissance réussie pour la première fois par écrit sans aide rapporte 3 gouttes de plus. Tu peux toujours réviser, même lorsque ce mode ne rapporte plus de gouttes aujourd’hui.</p>
+    <p>Les éléments se débloquent automatiquement : choisir un compagnon, un objet ou un lieu ne coûte aucune goutte.</p>
+  </details>
+  <div id="mesCollections"></div>
+  <p id="messageCollection" role="status"></p>
+  <button id="actualiserCollection" type="button" onclick="actualiserCollection()">Actualiser</button>
+</section>
 
 <section class="carte" id="choixModeRevision" hidden>
   <button type="button" class="retour-revision" onclick="retourAccueilRevision()">← Mes cours</button>
@@ -207,6 +245,7 @@ function terminerSession(message = "", effacerStockage = true) {
   ++numeroListeRevision;
   seriesPrecedentes.clear();
   sauvegardesConfirmees.clear();
+  effacerCollection();
   ++numeroProgressionCours;
   retourAccueilRevision();
   document.getElementById("listeCoursRevision").replaceChildren();
@@ -401,6 +440,7 @@ async function ouvrirQuestionnaire(id) {
     <p id="scoreFinalQuiz"></p>
     <div id="detailResultatQuiz"></div>
     <p id="messageSauvegardeQuiz" role="status"></p>
+    <p id="messageGainQuiz" aria-live="polite"></p>
     <button type="button" id="reessayerSauvegardeQuiz" hidden onclick="envoyerTentative(window.quizEnCours?.id)">Réessayer l’enregistrement</button>
   </div>
 </div>
@@ -463,10 +503,12 @@ function actualiserEtatSauvegardes() {
   boutonAccueil.hidden = !nombre || sauvegardesActives.size >= nombre;
   const quiz = window.quizEnCours;
   message.textContent = ""; bouton.hidden = true;
+  afficherGainQuiz(null);
   if (!quiz?.mode) return;
   if (sauvegardesConfirmees.has(quiz.id)) {
     const resultat = sauvegardesConfirmees.get(quiz.id);
     message.textContent = "✓ Résultat enregistré.";
+    afficherGainQuiz(resultat.gain);
     document.getElementById("scoreFinalQuiz").textContent = resultat.score.correctes + " / " + resultat.score.total;
   } else if (tentativesEnAttente.has(quiz.id)) {
     message.textContent = sauvegardesActives.has(quiz.id) ? "Enregistrement du résultat…"
@@ -488,7 +530,8 @@ async function envoyerTentative(id) {
       if (!r || session !== courante) return;
       if (r.resultat?.id !== id || !Number.isInteger(r.resultat.score?.correctes) ||
           !Number.isInteger(r.resultat.score?.total)) throw new Error("Confirmation d’enregistrement invalide. Réessaie.");
-      sauvegardesConfirmees.set(id,r.resultat);
+      sauvegardesConfirmees.set(id,{...r.resultat,gain:r.gain});
+      if(r.collection)afficherProfilCollection(r.collection);
       tentativesEnAttente.delete(id); erreursSauvegardes.delete(id); tentativesSansStockage.delete(id);
       try { localStorage.removeItem(cleTentativeLocale(id)); } catch (e) { /* Rejouer est sans doublon. */ }
       if (coursRevisionChoisi?.id === r.resultat.coursId && !document.getElementById("choixModeRevision").hidden) {
@@ -598,6 +641,126 @@ async function afficherProgressionCours(cours) {
 }
 
 
+// Étape 7 : le navigateur ne calcule aucun gain, il affiche le registre
+// confirmé par Apps Script. La révision évite une réponse réseau tardive.
+let profilCollection = null;
+let numeroCollection = 0;
+let choixCollectionActif = false;
+const NOMS_COLLECTION={compagnon:"Mes compagnons",objet:"Mes objets magiques",lieu:"Mes lieux enchantés"};
+
+function effacerCollection() {
+  ++numeroCollection;
+  profilCollection=null; choixCollectionActif=false;
+  document.getElementById("compteurGouttes").textContent="💧 —";
+  document.getElementById("totalCollection").textContent="💧 —";
+  document.getElementById("prochainDeblocage").textContent="";
+  document.getElementById("personnalisationAccueil").textContent="";
+  document.getElementById("mesCollections").replaceChildren();
+  document.getElementById("messageCollection").textContent="";
+  document.getElementById("messageGainQuiz").textContent="";
+  if(document.body)delete document.body.dataset.lieuMagique;
+}
+
+function afficherProfilCollection(profil) {
+  if(!profil || !Number.isSafeInteger(profil.revision) || !Number.isSafeInteger(profil.gouttes) ||
+      profil.gouttes<0 || !Array.isArray(profil.catalogue) || !profil.selection)return;
+  if(profilCollection && profil.revision<profilCollection.revision)return;
+  profilCollection=profil;
+  document.getElementById("compteurGouttes").textContent="💧 "+profil.gouttes;
+  document.getElementById("totalCollection").textContent="💧 "+profil.gouttes+" gouttes";
+  const actifs=Object.keys(NOMS_COLLECTION).map(c=>profil.catalogue.find(e=>e.categorie===c && e.debloque && e.id===profil.selection[c])).filter(Boolean);
+  document.getElementById("personnalisationAccueil").textContent=actifs.map(e=>e.icone+" "+e.nom).join(" · ");
+  if(document.body && actifs.some(e=>e.categorie==="lieu"))document.body.dataset.lieuMagique=actifs.find(e=>e.categorie==="lieu").id;
+  afficherCatalogueCollection();
+}
+
+function afficherCatalogueCollection() {
+  if(!profilCollection)return;
+  const zone=document.getElementById("mesCollections");
+  zone.replaceChildren();
+  for(const [categorie,titre] of Object.entries(NOMS_COLLECTION)){
+    const section=document.createElement("section"), h=document.createElement("h3");
+    h.textContent=titre;section.appendChild(h);
+    const grille=document.createElement("div");grille.className="grille-collection";
+    for(const e of profilCollection.catalogue.filter(v=>v.categorie===categorie)){
+      const carte=document.createElement("div");carte.className="element-collection";
+      const symbole=document.createElement("span");symbole.className="icone-collection";
+      symbole.textContent=e.icone;carte.appendChild(symbole);
+      const nom=document.createElement("strong");nom.textContent=e.nom;carte.appendChild(nom);
+      if(!e.debloque){
+        const palier=document.createElement("small");palier.textContent="🔒 "+e.palier+" 💧";
+        carte.appendChild(palier);
+      }else{
+        const bouton=document.createElement("button");
+        bouton.type="button";const actif=profilCollection.selection[categorie]===e.id;
+        bouton.textContent=actif?"✓ Choisi":"Choisir";
+        bouton.disabled=actif || choixCollectionActif;
+        bouton.onclick=()=>selectionnerCollection(e.id);
+        carte.appendChild(bouton);
+      }
+      grille.appendChild(carte);
+    }
+    section.appendChild(grille);zone.appendChild(section);
+  }
+  const suivant=profilCollection.catalogue.filter(e=>!e.debloque).sort((a,b)=>a.palier-b.palier)[0];
+  document.getElementById("prochainDeblocage").textContent=suivant
+    ? "Encore "+(suivant.palier-profilCollection.gouttes)+" 💧 pour "+suivant.nom+"."
+    : "Ta collection est complète !";
+}
+
+async function actualiserCollection() {
+  if(!session)return;
+  const courante=session, numero=++numeroCollection;
+  const message=document.getElementById("messageCollection");
+  try{
+    const r=await appelerLot("collectionFamille",{});
+    if(!r || courante!==session || numero!==numeroCollection)return;
+    if(!r.collection)throw new Error("Collection indisponible.");
+    afficherProfilCollection(r.collection);message.textContent="";
+  }catch(e){
+    if(courante===session && numero===numeroCollection){
+      message.textContent=e.message;
+    }
+  }
+}
+
+function ouvrirCollection() {
+  if(!session)return;
+  retourAccueilRevision();
+  document.getElementById("accueilRevision").hidden=true;
+  document.getElementById("collectionRevision").hidden=false;
+  actualiserCollection();
+}
+
+async function selectionnerCollection(id){
+  if(!session || choixCollectionActif)return;
+  const courante=session;
+  choixCollectionActif=true;afficherCatalogueCollection();
+  const message=document.getElementById("messageCollection");
+  message.textContent="Enregistrement de ton choix…";
+  try{
+    const r=await appelerLot("choisirRecompense",{id});
+    if(!r || session!==courante)return;
+    afficherProfilCollection(r.collection);message.textContent="";
+  }catch(e){if(session===courante)message.textContent=e.message;}
+  finally{
+    if(session===courante){choixCollectionActif=false;afficherCatalogueCollection();}
+  }
+}
+
+function afficherGainQuiz(gain) {
+  const zone=document.getElementById("messageGainQuiz");
+  if(!gain){zone.textContent="";return;}
+  if(gain.gouttes>0){
+    zone.textContent="💧 +"+gain.gouttes+" gouttes"+
+      (gain.bonusAutonomie?" · dont "+gain.bonusAutonomie+" pour tes nouvelles réussites en autonomie":"")+
+      (gain.deblocages?.length?" · Débloqué : "+gain.deblocages.map(e=>e.icone+" "+e.nom).join(", "):"");
+  }else if(gain.limiteJour){
+    zone.textContent="Ce mode t’a déjà rapporté des gouttes pour ce cours aujourd’hui. Ta progression est enregistrée.";
+  }else zone.textContent="";
+}
+
+
 function retourAccueilRevision() {
   ++ouvertureQuiz;
   ++numeroProgressionCours;
@@ -605,6 +768,7 @@ function retourAccueilRevision() {
   window.quizEnCours = null;
   window.idSessionQuiz = null;
   document.getElementById("accueilRevision").hidden = false;
+  document.getElementById("collectionRevision").hidden = true;
   document.getElementById("choixModeRevision").hidden = true;
   document.getElementById("zoneQuiz").hidden = true;
   if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
@@ -612,6 +776,7 @@ function retourAccueilRevision() {
 
 async function actualiserAccueil() {
   const courante=session;
+  actualiserCollection();
   await afficherCoursRevision();
   if(session===courante && session)await afficherListeQuiz();
 }
@@ -1183,6 +1348,9 @@ const MESSAGES_LOT = {
   BANQUE_ANALYSE_REQUISE: "Actualise d’abord l’analyse pédagogique photo par photo.",
   BANQUE_INVALIDE: "La banque enregistrée est invalide. Vérifie le fichier dans Drive.",
   MODE_REVISION_INVALIDE: "Ce mode de révision est indisponible.",
+  COLLECTION_INVALIDE: "La collection enregistrée est indisponible. Demande à un parent de vérifier le registre dans Drive.",
+  COLLECTION_ENREGISTREMENT: "Les gouttes ou le choix n’ont pas pu être confirmés. Réessaie.",
+  COLLECTION_VERROUILLEE: "Cet élément n’est pas encore débloqué.",
   TENTATIVE_INVALIDE: "Ce résultat n’a pas pu être vérifié.",
   TENTATIVE_INCOMPLETE: "Toutes les réponses de cette séance n’ont pas pu être vérifiées.",
   TENTATIVE_EXPIREE: "Cette séance est trop ancienne pour être enregistrée.",
@@ -1455,6 +1623,14 @@ function fermerSuppression() {
 function proposerSuppression(quiz) {
   if (confirmerSuppression.disabled || enregistrerRenommage.disabled) return;
   fermerRenommage();
+  if(quiz.estCours && [...tentativesEnAttente.values()].some(p=>{
+    try{return JSON.parse(p.planTentative.contenu).coursId===quiz.id;}catch(e){return false;}
+  })){
+    fermerSuppression();
+    document.getElementById("messageSauvegardes").textContent="Enregistre d’abord les résultats en attente de ce cours.";
+    document.getElementById("reessayerSauvegardes").hidden=false;
+    return;
+  }
   quizASupprimer = quiz;
   confirmationSuppression.textContent = "Mettre « " + quiz.titre + " » à la corbeille ?";
   document.getElementById("detailSuppression").textContent = quiz.estCours
@@ -1479,7 +1655,8 @@ formSuppression.addEventListener("submit", async evenement => {
     if (!resultat || session!==sessionCourante) return;
     fermerSuppression();
     if(estCours){
-      messageSuppression.textContent="Cours et résultats placés dans la corbeille Drive.";
+      messageSuppression.textContent="Cours et résultats placés dans la corbeille Drive. Tes gouttes sont conservées.";
+      actualiserCollection();
       await afficherCoursRevision();
       return;
     }
@@ -1576,7 +1753,7 @@ boutonDeconnexion.addEventListener("click", async () => {
   }
 });
 
-window.addEventListener("online", () => { reprendreTentativesEnAttente(); });
+window.addEventListener("online", () => { reprendreTentativesEnAttente(); actualiserCollection(); });
 
 window.addEventListener("storage", event => {
   if ((event.key === CLE_SESSION || event.key === null) && session &&

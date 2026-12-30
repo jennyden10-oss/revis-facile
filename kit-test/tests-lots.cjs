@@ -51,6 +51,7 @@ function environnement() {
       createFile: (source, texte, mime) => {
         let blob = typeof source === "string" ? creerBlob(Buffer.from(texte), mime, source) : source;
         let nomFichier = typeof source === "string" ? source : source.nom;
+        if(nomFichier==="Collection_RevisFacile.json" && pannes.collectionAvantEcriture)throw new Error("Échec création collection");
         if (nomFichier.startsWith("Tentative_") && pannes.tentativeAvantCreation) throw new Error("Écriture interrompue");
         let parentFichier = contenu;
         const fichierId = crypto.randomUUID();
@@ -67,7 +68,9 @@ function environnement() {
           },
           setContent: texte => {
             if (pannes.contenu || (pannes.manifeste && nomFichier.startsWith("Cours_"))) throw new Error("Écriture interrompue");
+            if(nomFichier==="Collection_RevisFacile.json" && pannes.collectionAvantEcriture)throw new Error("Échec collection");
             blob = creerBlob(Buffer.from(texte), mime, nomFichier);
+            if(nomFichier==="Collection_RevisFacile.json" && pannes.collectionApresEcriture)throw new Error("Accusé collection perdu");
           },
           setName: nouveau => {
             if (pannes.publication) throw new Error("Publication interrompue");
@@ -83,6 +86,7 @@ function environnement() {
         };
         fichiersDrive.set(fichierId, fichier);
         contenu.fichiers.push(fichier);
+        if(nomFichier==="Collection_RevisFacile.json" && pannes.collectionApresEcriture)throw new Error("Accusé création collection perdu");
         if (nomFichier.startsWith("Tentative_") && pannes.tentativeApresCreation) throw new Error("Réponse Drive perdue");
         if (pannes.apresCreationPhoto && mime === undefined) throw new Error("Réponse Drive interrompue");
         return fichier;
@@ -160,7 +164,7 @@ function environnement() {
       base64Decode: texte => Buffer.from(texte, "base64"),
       getUuid: () => crypto.randomUUID(),
       newBlob: creerBlob,
-      formatDate: () => "heure-fictive",
+      formatDate: (date,zone,format) => format==="yyyy-MM-dd" ? new Intl.DateTimeFormat("sv-SE",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).format(date) : "heure-fictive",
       sleep() {}
     },
     CacheService: { getScriptCache: () => ({ get: k => cache.get(k) || null, put(k, v) { cache.set(k, v); }, remove(k) { cache.delete(k); } }) },
@@ -946,10 +950,32 @@ assert.equal(progression().progression.nombreTentatives,0);
 pannes.tentativeApresCreation=true;
 assert.equal(sauvegarder(planTest.planTentative,reponsesTest).erreur,"SAUVEGARDE_TENTATIVE_INTERROMPUE");
 pannes.tentativeApresCreation=false;
-const confirme = sauvegarder(planTest.planTentative,reponsesTest,{score:{correctes:999,total:2}});
+const collection = (token=jeton) => appeler("collectionFamille",{jeton:token});
+const choisir = (id,token=jeton) => appeler("choisirRecompense",{jeton:token,id});
+assert.equal(collection("invalide").erreur,"SESSION_INVALIDE");
+assert.equal(choisir("compagnon-renard","invalide").erreur,"SESSION_INVALIDE");
+assert.equal(collection().collection.gouttes,0);
+assert.equal(choisir("compagnon-dragon").erreur,"COLLECTION_VERROUILLEE");
+assert.equal(choisir("introuvable").erreur,"COLLECTION_VERROUILLEE");
+assert(!archives.fichiers.some(f=>f.getName()==="Collection_RevisFacile.json"),"Pas d'écriture sur simple consultation");
+pannes.collectionAvantEcriture=true;
+assert.equal(sauvegarder(planTest.planTentative,reponsesTest).erreur,"COLLECTION_ENREGISTREMENT");
+pannes.collectionAvantEcriture=false;
+assert.equal(progression().progression.nombreTentatives,1);
+assert.equal(collection().collection.gouttes,0);
+pannes.collectionApresEcriture=true;
+assert.equal(sauvegarder(planTest.planTentative,reponsesTest).erreur,"COLLECTION_ENREGISTREMENT");
+pannes.collectionApresEcriture=false;
+assert.equal(collection().collection.gouttes,7);
+const confirme = sauvegarder(planTest.planTentative,reponsesTest,{score:{correctes:999,total:2},gouttes:9999});
 assert(confirme.succes && confirme.dejaEnregistree);
 assert.deepEqual(confirme.resultat.score,{total:2,correctes:0,partielles:1});
 assert.deepEqual(confirme.resultat.reprises,{total:2,correctes:2,partielles:0});
+assert.deepEqual(confirme.gain,{gouttes:7,seance:5,correctes:0,reprises:2,bonusAutonomie:0,limiteJour:false,deblocages:[]});
+assert.equal(confirme.collection.gouttes,7);
+assert.equal(archives.fichiers.filter(f=>f.getName()==="Collection_RevisFacile.json"&&!f.isTrashed()).length,1);
+assert.equal(sauvegarder(planTest.planTentative,[]).collection.gouttes,7);
+
 assert.deepEqual(sauvegarder(planTest.planTentative,[]).resultat,confirme.resultat);
 assert.equal(progression().progression.nombreTentatives,1);
 assert.deepEqual(progression().progression.synthese,{total:2,autonomie:0,consolider:2,revoir:0,nouveau:0});
@@ -963,8 +989,16 @@ assert(!seance(cours.id,"decouverte").quiz.personnalisation);
 assert(!seance(cours.id,"evaluation").quiz.personnalisation);
 
 const planAutonomie=seance(cours.id,"evaluation").quiz;
+pannes.collectionApresEcriture=true;
+assert.equal(sauvegarder(planAutonomie.planTentative,planAutonomie.questions.map(bonneReponse)).erreur,"COLLECTION_ENREGISTREMENT");
+pannes.collectionApresEcriture=false;
 const resultatAutonomie=sauvegarder(planAutonomie.planTentative,planAutonomie.questions.map(bonneReponse));
-assert(resultatAutonomie.succes && !resultatAutonomie.dejaEnregistree);
+assert(resultatAutonomie.succes && resultatAutonomie.dejaEnregistree);
+assert.equal(resultatAutonomie.gain.bonusAutonomie,3*planAutonomie.questions.filter(q=>!estGuidee(q)).length);
+assert.equal(resultatAutonomie.gain.gouttes,7+resultatAutonomie.gain.bonusAutonomie);
+assert.equal(collection().collection.gouttes,7+resultatAutonomie.gain.gouttes);
+assert.equal(sauvegarder(planAutonomie.planTentative,[]).collection.gouttes,collection().collection.gouttes);
+
 assert.equal(resultatAutonomie.resultat.score.correctes,2);
 assert.equal(progression().progression.nombreTentatives,2);
 assert(progression().progression.synthese.autonomie>0);
@@ -1028,6 +1062,36 @@ assert(secours.questions.some(q=>q.principaleId==="cible-0"&&!estGuidee(q)));
 assert(secours.questions.some(q=>q.principaleId==="cible-1"&&estGuidee(q)));
 assert.equal(corrections.length,nbCorrectionsSauvegarde);
 console.log("OK — entraînement personnalisé, priorité des états, formats adaptés, rappels limités, découverte et évaluation inchangées");
+// Les nouvelles tentatives du même mode le même jour ne recommencent pas
+// les gains. Les connaissances autonomes restent uniques même après erreur.
+const avantRepeat=collection().collection.gouttes;
+const planRepeat=seance(cours.id,"evaluation").quiz;
+const repeat=sauvegarder(planRepeat.planTentative,planRepeat.questions.map(bonneReponse));
+assert(repeat.succes && repeat.gain.limiteJour);
+assert.equal(repeat.gain.seance,0);assert.equal(repeat.gain.correctes,0);
+assert.equal(repeat.gain.gouttes,0);
+assert.equal(repeat.collection.gouttes,avantRepeat);
+const candidat=contexte.lireTentativesCours_(dossiersEssaiCours,cours.id).tentatives.find(t=>t.id===planAutonomie.id);
+const contexteGain=contexte.analyserProfilRecompenses_(contexte.profilRecompensesVide_());
+assert.equal(contexte.ajouterGainRecompenses_(contexteGain,{...candidat,recompensesSchema:undefined}),null,"Pas de rétroactivité");
+const gPremier=contexte.ajouterGainRecompenses_(contexteGain,candidat);
+assert.equal(contexte.ajouterGainRecompenses_(contexteGain,candidat).gouttes,gPremier.gouttes);
+const gSecond=contexte.ajouterGainRecompenses_(contexteGain,{...candidat,id:crypto.randomUUID()});
+assert.equal(gSecond.gouttes,0);
+const lendemain=new Date(Date.parse(candidat.enregistreeLe)+86400000).toISOString();
+const gLendemain=contexte.ajouterGainRecompenses_(contexteGain,{...candidat,id:crypto.randomUUID(),enregistreeLe:lendemain});
+assert.equal(gLendemain.seance,5);assert.equal(gLendemain.autonomies.length,0);
+assert(contexte.analyserProfilRecompenses_(contexteGain.profil).total>0);
+const debloques=collection().collection.catalogue.filter(e=>e.debloque);
+assert(debloques.some(e=>e.id==="compagnon-chouette"));
+const choixChouette=choisir("compagnon-chouette");
+assert(choixChouette.succes);
+assert.equal(choixChouette.collection.gouttes,avantRepeat);
+assert.equal(collection(autreJeton).collection.selection.compagnon,"compagnon-chouette");
+assert.equal(choisir("compagnon-griffon").erreur,"COLLECTION_VERROUILLEE");
+assert.equal(collection().collection.selection.compagnon,"compagnon-chouette");
+console.log("OK — gouttes validées côté serveur, reprise des écritures, seuils, plafond journalier et collection partagée");
+
 
 // Étape 6 bis : archivage direct, isolation et mise à la corbeille du cours.
 const lotDirect=crypto.randomUUID();
@@ -1068,18 +1132,45 @@ assert.equal(supprimerDirect("Mauvais titre").erreur,"TITRE_MODIFIE");
 props.set("BANQUE_EN_COURS_V2_"+coursDirectId,JSON.stringify({jusqua:Date.now()+10000}));
 assert.equal(supprimerDirect().erreur,"BANQUE_EN_COURS");
 props.delete("BANQUE_EN_COURS_V2_"+coursDirectId);
+assert(lotBanque(coursDirectId).succes);
+const seanceDirecte=seance(coursDirectId,"decouverte").quiz;
+const gouttesAvantSuppression=collection().collection.gouttes;
+pannes.collectionAvantEcriture=true;
+assert.equal(sauvegarder(seanceDirecte.planTentative,seanceDirecte.questions.map(bonneReponse)).erreur,"COLLECTION_ENREGISTREMENT");
+assert.equal(supprimerDirect().erreur,"COLLECTION_ENREGISTREMENT");
+assert(!dossierDirect.isTrashed(),"Protection du crédit non confirmé");
+pannes.collectionAvantEcriture=false;
 pannes.archiveCorbeille=true;
 assert.equal(supprimerDirect().erreur,"SUPPRESSION_INTERROMPUE");
 pannes.archiveCorbeille=false;
 assert(!dossierDirect.isTrashed() && !lie.isTrashed(),"Retour arrière sur les fichiers liés");
 assert(supprimerDirect().coursSupprime);
 assert(dossierDirect.isTrashed() && lie.isTrashed());
+const totalApresSuppression=collection().collection.gouttes;
+assert.equal(totalApresSuppression,gouttesAvantSuppression+5+seanceDirecte.questions.length);
+assert.equal(collection().collection.selection.compagnon,"compagnon-chouette");
+const registre=archives.fichiers.find(f=>f.getName()==="Collection_RevisFacile.json"&&!f.isTrashed());
+registre.setTrashed(true);
+assert.equal(collection().erreur,"COLLECTION_INVALIDE","Ne pas réinitialiser une collection disparue");
+registre.setTrashed(false);
+assert.equal(collection().collection.gouttes,totalApresSuppression);
 assert(supprimerDirect().dejaSupprime);
 assert(!listerCours().some(c=>c.id===coursDirectId));
 assert(listerCours().some(c=>c.id===cours.id));
 assert(!sources.isTrashed(),"Le cours voisin est intact");
 assert.equal(publierDirect("Cours direct").erreur,"COURS_INTROUVABLE","Ne pas ressusciter un lot supprimé");
 console.log("OK — archive directe idempotente, renommage sans réanalyse, suppression de la séquence et des quiz liés, isolation");
+const grandeSeance=seance(denseCoursId,"evaluation").quiz;
+const gainDense=sauvegarder(grandeSeance.planTentative,grandeSeance.questions.map(bonneReponse));
+assert(gainDense.succes,JSON.stringify(gainDense));
+assert(gainDense.collection.gouttes>=50);
+const totalAvantChoix=gainDense.collection.gouttes;
+assert(choisir("lieu-bibliotheque").succes);
+assert(choisir("objet-potion").succes);
+assert.equal(collection(autreJeton).collection.selection.lieu,"lieu-bibliotheque");
+assert.equal(collection(autreJeton).collection.selection.objet,"objet-potion");
+assert.equal(collection().collection.gouttes,totalAvantChoix);
+
 
 
 
@@ -1185,6 +1276,7 @@ async function testerInterface(kit = false, preprodPath = null) {
       },
       clearTimeout: id => timers.delete(id),
       document: {
+        body: new Element(),
         getElementById: lire,
         querySelector: () => ({ content: adresse }),
         createElement: type => {
@@ -1244,6 +1336,28 @@ async function testerInterface(kit = false, preprodPath = null) {
   }
 
   let page = navigateur();
+  await new Promise(setImmediate);
+  await page.contexte.actualiserCollection();
+  assert.equal(page.lire("compteurGouttes").textContent,"💧 "+collection().collection.gouttes);
+  page.contexte.ouvrirCollection();
+  await new Promise(setImmediate);
+  assert(!page.lire("collectionRevision").hidden && page.lire("accueilRevision").hidden);
+  assert.equal(page.lire("mesCollections").children.length,3);
+  assert(page.lire("mesCollections").children[0].children[1].children.some(c=>c.children.some(e=>e.textContent.includes("🔒"))));
+  await page.contexte.selectionnerCollection("compagnon-renard");
+  assert.match(page.lire("personnalisationAccueil").textContent,/Renard des lueurs/);
+  await page.contexte.selectionnerCollection("compagnon-chouette");
+  assert.match(page.lire("personnalisationAccueil").textContent,/Chouette lunaire/);
+  await page.contexte.selectionnerCollection("lieu-clairiere");
+  assert.equal(page.contexte.document.body.dataset.lieuMagique,"lieu-clairiere");
+  await page.contexte.selectionnerCollection("lieu-bibliotheque");
+  assert.equal(page.contexte.document.body.dataset.lieuMagique,"lieu-bibliotheque");
+  await page.contexte.selectionnerCollection("objet-grimoire");
+  assert.match(page.lire("personnalisationAccueil").textContent,/Grimoire/);
+  await page.contexte.selectionnerCollection("objet-potion");
+  assert.match(page.lire("personnalisationAccueil").textContent,/Potion/);
+  page.contexte.retourAccueilRevision();
+  assert(page.lire("collectionRevision").hidden && !page.lire("accueilRevision").hidden);
   if (kit || preprodPath) {
     if (preprodPath) assert.equal(page.lire("diagnosticAnalyse").hidden, false);
     await page.lire("listerCoursAnalyse").listeners.click();
@@ -1545,6 +1659,8 @@ async function testerInterface(kit = false, preprodPath = null) {
   await new Promise(setImmediate);
   assert.equal(progression().progression.synthese.autonomie,2);
   assert.equal(page.lire("messageSauvegardeQuiz").textContent,"✓ Résultat enregistré.");
+  assert(page.lire("messageGainQuiz").textContent.length>0);
+  assert.equal(page.lire("compteurGouttes").textContent,"💧 "+collection().collection.gouttes);
   page.contexte.retourDepuisQuiz();
   await page.contexte.lancerSeance("evaluation");
   assert(page.lire("personnalisationQuiz").hidden);

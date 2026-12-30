@@ -159,3 +159,17 @@ Remplacer le Code.gs du projet TEST existant par celui de ce kit, enregistrer pu
 6. Renommer ce cours fictif : son historique doit rester intact. Puis tester la suppression (annuler d'abord, puis confirmer uniquement pour ce cours jetable). Vérifier que le dossier de cours et les éventuels quiz liés sont dans la corbeille Drive et que les autres cours sont intacts. Pour restaurer un cours supprimé, restaurer le dossier ainsi que ses éventuels fichiers de quiz liés depuis Drive.
 
 La préparation automatique dépend du réseau, des quotas de Gemini et de la page ouverte. Si aucun cours n'a été validé dans ce nouveau parcours, ne pas supprimer un ancien cours pour effectuer le test.
+
+
+## Étape 7 — Tester le moteur des récompenses
+
+Copier kit-test/Code.gs dans le projet TEST existant et mettre à jour le même déploiement, sans exécuter installerTest. La préproduction reçoit application.html ; la page intégrée Apps Script nécessite aussi kit-test/Index.html. L'APK garde son URL et ses données.
+
+1. Actualiser la préproduction. L'accueil doit afficher 0 goutte au lancement de l'étape (les anciennes séances ne donnent pas de crédit rétroactif). Ouvrir Ma collection : trois éléments gratuits de départ et les autres verrouillés avec leurs paliers.
+2. Sur un cours court, terminer Découverte. Attendre « Résultat enregistré » et vérifier 5 gouttes + une par bonne réponse initiale. Revenir à l'accueil. Refaire le même mode pour ce même cours dans la journée : pas de nouveau gain de séance, même si le résultat est correctement sauvegardé.
+3. Faire Entraînement puis Avant l'évaluation : vérifier les reprises réussies et le bonus de 3 gouttes par première réussite autonome nouvelle, distinct de la note. À partir de 20 gouttes, la chouette se débloque et peut être choisie. À 35 gouttes, choisir la potion ; à 50, la bibliothèque change la couleur de fond. Les choix ne diminuent pas le solde. Les illustrations détaillées restent pour la refonte graphique.
+4. Fermer puis rouvrir l'application sur un appareil déjà connecté ; vérifier le total, les éléments débloqués et les choix sur l'ordinateur puis le téléphone. Essayer de choisir un élément avant son palier : aucun déblocage possible.
+5. Pour tester une coupure, terminer une nouvelle séance guidée pendant une interruption réseau. Vérifier que la récompense n'est annoncée qu'après la sauvegarde réussie, et qu'elle n'est créditée qu'une fois après le retour de la connexion.
+6. Renommer puis supprimer uniquement un cours fictif dont les résultats ont été sauvegardés. Les gouttes et la collection doivent rester intactes. Dans Archives, vérifier la présence de Collection_RevisFacile.json à côté du dossier des cours. Ne pas modifier ce fichier ni la propriété COLLECTION_FICHIER_ID.
+
+La confirmation de l'enregistrement de la tentative et celle des gouttes sont liées. Si une écriture du registre échoue, l'application demande une reprise du même enregistrement sans gonfler les gains. Les essais simulés n'utilisent ni Drive réel ni Gemini.

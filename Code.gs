@@ -1610,6 +1610,171 @@ function reconstituerTentative_(plan, banque, reponses) {
   return resultat;
 }
 
+// Étape 7 — collection familiale. Le registre est indépendant des cours et
+// ne contient ni photos, ni réponses, ni titres de cours. Tous ses accès
+// passent par le même verrou que l'enregistrement des tentatives.
+const NOM_PROFIL_RECOMPENSES = "Collection_RevisFacile.json";
+const CATALOGUE_RECOMPENSES = [
+  {categorie:"compagnon",id:"compagnon-renard",nom:"Renard des lueurs",icone:"🦊",palier:0},
+  {categorie:"objet",id:"objet-grimoire",nom:"Grimoire des secrets",icone:"📖",palier:0},
+  {categorie:"lieu",id:"lieu-clairiere",nom:"Clairière enchantée",icone:"🌿",palier:0},
+  {categorie:"compagnon",id:"compagnon-chouette",nom:"Chouette lunaire",icone:"🦉",palier:20},
+  {categorie:"objet",id:"objet-potion",nom:"Potion d'étoiles",icone:"🧪",palier:35},
+  {categorie:"lieu",id:"lieu-bibliotheque",nom:"Bibliothèque secrète",icone:"📚",palier:50},
+  {categorie:"compagnon",id:"compagnon-dragon",nom:"Dragon d'écume",icone:"🐉",palier:75},
+  {categorie:"objet",id:"objet-baguette",nom:"Baguette des aurores",icone:"🪄",palier:100},
+  {categorie:"lieu",id:"lieu-grotte",nom:"Grotte de cristaux",icone:"💎",palier:130},
+  {categorie:"compagnon",id:"compagnon-phenix",nom:"Phénix des brumes",icone:"🦜",palier:160},
+  {categorie:"objet",id:"objet-cristal",nom:"Cristal des songes",icone:"🔮",palier:200},
+  {categorie:"lieu",id:"lieu-chateau",nom:"Château dans les nuages",icone:"🏰",palier:250},
+  {categorie:"compagnon",id:"compagnon-licorne",nom:"Licorne des marées",icone:"🦄",palier:320},
+  {categorie:"objet",id:"objet-amulette",nom:"Amulette de lumière",icone:"✨",palier:400},
+  {categorie:"lieu",id:"lieu-jardin",nom:"Jardin des étoiles",icone:"🌌",palier:500},
+  {categorie:"compagnon",id:"compagnon-griffon",nom:"Griffon des étoiles",icone:"🦅",palier:600}
+];
+const CATEGORIES_RECOMPENSES = ["compagnon","objet","lieu"];
+
+function profilRecompensesVide_() {
+  return {schema:1,type:"collection-revis-facile",revision:0,gains:[],selection:{
+    compagnon:"compagnon-renard",objet:"objet-grimoire",lieu:"lieu-clairiere"
+  }};
+}
+
+function analyserProfilRecompenses_(profil) {
+  const invalide=()=>{throw erreurLot_("COLLECTION_INVALIDE");};
+  if(!profil || profil.schema!==1 || profil.type!=="collection-revis-facile" ||
+      !Number.isSafeInteger(profil.revision) || profil.revision<0 ||
+      !Array.isArray(profil.gains) || !profil.selection)invalide();
+  const ids=new Map(), jours=new Set(), autonomies=new Set();
+  let total=0;
+  for(const g of profil.gains) {
+    if(!g || !idCoursValide_(g.id) || ids.has(g.id) || !idCoursValide_(g.coursId) ||
+        !MODES_REVISION.includes(g.mode) || !/^\d{4}-\d{2}-\d{2}$/.test(g.jour||"") ||
+        ![0,5].includes(g.seance) || !Number.isInteger(g.correctes) || g.correctes<0 ||
+        g.correctes>MODES_LIMITES_TENTATIVE[g.mode] || !Number.isInteger(g.reprises) || g.reprises<0 || g.reprises>3 ||
+        (g.seance===0 && (g.correctes!==0 || g.reprises!==0)) ||
+        !Array.isArray(g.autonomies) || g.autonomies.length>MODES_LIMITES_TENTATIVE[g.mode] ||
+        g.autonomies.some(k=>typeof k!=="string" || !/^[a-f0-9]{64}$/.test(k)) ||
+        g.avant!==total || g.gouttes!==g.seance+g.correctes+g.reprises+3*g.autonomies.length)invalide();
+    const cle=[g.coursId,g.mode,g.jour].join(":");
+    if((jours.has(cle)?0:5)!==g.seance)invalide();
+    jours.add(cle);
+    for(const k of g.autonomies){if(autonomies.has(k))invalide();autonomies.add(k);}
+    ids.set(g.id,g);total+=g.gouttes;
+    if(!Number.isSafeInteger(total))invalide();
+  }
+  for(const categorie of CATEGORIES_RECOMPENSES){
+    const choisi=CATALOGUE_RECOMPENSES.find(e=>e.categorie===categorie && e.id===profil.selection[categorie]);
+    if(!choisi || choisi.palier>total)invalide();
+  }
+  return {profil,ids,jours,autonomies,total};
+}
+
+function lireProfilRecompenses_(props) {
+  const dossier=dossierLotConfigure_(props,"DOSSIER_TRAITES");
+  const fichiers=dossier.getFilesByName(NOM_PROFIL_RECOMPENSES);
+  let fichier=null;
+  while(fichiers.hasNext()){
+    const f=fichiers.next();
+    if(f.isTrashed())continue;
+    if(fichier)throw erreurLot_("COLLECTION_INVALIDE");
+    fichier=f;
+  }
+  // Une référence persistante empêche de repartir de zéro silencieusement
+  // si le registre déjà utilisé disparaît du dossier configuré.
+  const idMemorise=props.getProperty("COLLECTION_FICHIER_ID");
+  if(idMemorise && (!fichier || fichier.getId()!==idMemorise))throw erreurLot_("COLLECTION_INVALIDE");
+  let profil;
+  try {profil=fichier?JSON.parse(fichier.getBlob().getDataAsString("UTF-8")):profilRecompensesVide_();}
+  catch(e){throw erreurLot_("COLLECTION_INVALIDE");}
+  return {dossier,fichier,...analyserProfilRecompenses_(profil)};
+}
+
+function ecrireProfilRecompenses_(props,ctx) {
+  analyserProfilRecompenses_(ctx.profil);
+  const texte=JSON.stringify(ctx.profil);
+  try {
+    if(ctx.fichier)ctx.fichier.setContent(texte);
+    else ctx.fichier=ctx.dossier.createFile(NOM_PROFIL_RECOMPENSES,texte,"application/json");
+    props.setProperty("COLLECTION_FICHIER_ID",ctx.fichier.getId());
+  } catch(e){throw erreurLot_("COLLECTION_ENREGISTREMENT");}
+}
+
+function resumeProfilRecompenses_(ctx) {
+  const catalogue=CATALOGUE_RECOMPENSES.map(e=>({...e,debloque:e.palier<=ctx.total}));
+  return {revision:ctx.profil.revision,gouttes:ctx.total,selection:{...ctx.profil.selection},catalogue};
+}
+
+function resumeGainRecompenses_(g) {
+  return {gouttes:g.gouttes,seance:g.seance,correctes:g.correctes,reprises:g.reprises,
+    bonusAutonomie:g.autonomies.length*3,limiteJour:g.seance===0,
+    deblocages:CATALOGUE_RECOMPENSES.filter(e=>e.palier>g.avant && e.palier<=g.avant+g.gouttes)
+      .map(e=>({id:e.id,nom:e.nom,icone:e.icone}))};
+}
+
+// Appeler uniquement après persistance de la tentative vérifiée côté serveur.
+// Le marqueur exclut les séances enregistrées avant l'étape 7.
+function ajouterGainRecompenses_(ctx,t) {
+  if(t.recompensesSchema!==1)return null;
+  if(ctx.ids.has(t.id))return ctx.ids.get(t.id);
+  const jour=Utilities.formatDate(new Date(t.enregistreeLe),"Europe/Paris","yyyy-MM-dd");
+  const cle=[t.coursId,t.mode,jour].join(":");
+  const premiere=!ctx.jours.has(cle);
+  const nouvelles=[];
+  for(const r of t.reponses) {
+    if(!r.correcte || r.reprise || formatBanque_(r.type)!=="autonome")continue;
+    // Identité de la connaissance dans ce cours, indépendante du mode,
+    // de la formulation de la question et des échecs ultérieurs.
+    const k=empreinteAnalyse_(t.coursId+":"+r.principaleId);
+    if(!ctx.autonomies.has(k)){ctx.autonomies.add(k);nouvelles.push(k);}
+  }
+  const g={id:t.id,coursId:t.coursId,mode:t.mode,jour,avant:ctx.total,
+    seance:premiere?5:0,
+    correctes:premiere?t.reponses.filter(r=>!r.reprise && r.correcte).length:0,
+    reprises:premiere?t.reponses.filter(r=>r.reprise && r.correcte).length:0,
+    autonomies:nouvelles};
+  g.gouttes=g.seance+g.correctes+g.reprises+3*nouvelles.length;
+  ctx.profil.gains.push(g);ctx.profil.revision++;
+  ctx.ids.set(t.id,g);ctx.jours.add(cle);ctx.total+=g.gouttes;
+  return g;
+}
+
+function recompenserTentative_(props,t) {
+  if(t.recompensesSchema!==1)return {};
+  const ctx=lireProfilRecompenses_(props), existait=ctx.ids.has(t.id);
+  const gain=ajouterGainRecompenses_(ctx,t);
+  if(!existait || !props.getProperty("COLLECTION_FICHIER_ID"))ecrireProfilRecompenses_(props,ctx);
+  return {gain:resumeGainRecompenses_(gain),collection:resumeProfilRecompenses_(ctx)};
+}
+
+function protegerRecompensesAvantSuppression_(props,dossier,id) {
+  const {tentatives,ignorees}=lireTentativesCours_(dossier,id);
+  const eligibles=tentatives.filter(t=>t.recompensesSchema===1);
+  // Ne pas effacer un résultat dont le crédit pourrait être interrompu.
+  if(ignorees)throw erreurLot_("TENTATIVE_INVALIDE");
+  if(!eligibles.length)return;
+  const ctx=lireProfilRecompenses_(props), revision=ctx.profil.revision;
+  for(const t of eligibles)ajouterGainRecompenses_(ctx,t);
+  if(ctx.profil.revision!==revision || !props.getProperty("COLLECTION_FICHIER_ID"))ecrireProfilRecompenses_(props,ctx);
+}
+
+function collectionFamille_() {
+  return avecVerrouSessions_(props=>resumeProfilRecompenses_(lireProfilRecompenses_(props)));
+}
+
+function choisirRecompense_(donnees) {
+  return avecVerrouSessions_(props=>{
+    const ctx=lireProfilRecompenses_(props);
+    const e=CATALOGUE_RECOMPENSES.find(v=>v.id===donnees.id);
+    if(!e || e.palier>ctx.total)throw erreurLot_("COLLECTION_VERROUILLEE");
+    if(ctx.profil.selection[e.categorie]!==e.id){
+      ctx.profil.selection[e.categorie]=e.id;ctx.profil.revision++;
+      ecrireProfilRecompenses_(props,ctx);
+    }
+    return resumeProfilRecompenses_(ctx);
+  });
+}
+
 function enregistrerTentative_(donnees) {
   const plan = lirePlanTentative_(donnees.planTentative);
   return avecVerrouSessions_(props => {
@@ -1619,14 +1784,14 @@ function enregistrerTentative_(donnees) {
     // Une réponse réseau perdue ne peut ni réécrire ni doubler un résultat.
     if (existante) {
       if (existante.signaturePlan !== donnees.planTentative.signature) throw erreurLot_("TENTATIVE_INVALIDE");
-      return { resultat:resumeTentative_(existante),dejaEnregistree:true };
+      return { resultat:resumeTentative_(existante),dejaEnregistree:true,...recompenserTentative_(props,existante) };
     }
     if (plan.creeA > Date.now() || Date.now() - plan.creeA > DUREE_SESSION_MS) throw erreurLot_("TENTATIVE_EXPIREE");
     const ctx = contexteSeance_(plan.coursId);
     if (ctx.empreinte !== plan.empreinteAnalyse) throw erreurLot_("SEANCE_MODIFIEE");
     const reponses = reconstituerTentative_(plan,ctx.banque,donnees.reponses);
     const tentative = {schema:SCHEMA_TENTATIVE,type:"tentative-revision",
-      id:plan.id,coursId:plan.coursId,titreCours:ctx.manifeste.cours.titre,
+      recompensesSchema:1,id:plan.id,coursId:plan.coursId,titreCours:ctx.manifeste.cours.titre,
       empreinteAnalyse:plan.empreinteAnalyse,mode:plan.mode,commenceeLe:new Date(plan.creeA).toISOString(),
       enregistreeLe:new Date().toISOString(),signaturePlan:donnees.planTentative.signature,reponses};
     const resultat = resumeTentative_(tentative);
@@ -1635,7 +1800,7 @@ function enregistrerTentative_(donnees) {
       archive = archive || dossierTentativesCours_(dossier,true);
       archive.createFile(nomFichierTentative_(plan.id),JSON.stringify(tentative),"application/json");
     } catch (e) { throw erreurLot_("SAUVEGARDE_TENTATIVE_INTERROMPUE"); }
-    return {resultat,dejaEnregistree:false};
+    return {resultat,dejaEnregistree:false,...recompenserTentative_(props,tentative)};
   });
 }
 
@@ -1840,7 +2005,7 @@ function doPost(e) {
     }
 
     const actionsProtegees = [
-      "chargerQuiz", "verifierReponse", "listerQuiz", "listerCoursAnalyse", "preparerSeance", "corrigerReponseSeance", "enregistrerTentative", "progressionCours", "reanalyserCours", "etatBanque", "genererBanqueLot", "preparerLot", "analyserCours", "genererQuiz", "ajouterPhoto", "validerTitre", "renommerQuiz", "supprimerQuiz", "validerCours", "renommerCours", "supprimerCours"
+      "chargerQuiz", "verifierReponse", "listerQuiz", "listerCoursAnalyse", "preparerSeance", "corrigerReponseSeance", "enregistrerTentative", "progressionCours", "reanalyserCours", "etatBanque", "genererBanqueLot", "preparerLot", "analyserCours", "genererQuiz", "ajouterPhoto", "validerTitre", "renommerQuiz", "supprimerQuiz", "validerCours", "renommerCours", "supprimerCours", "collectionFamille", "choisirRecompense"
     ];
     if (!actionsProtegees.includes(donnees.action)) {
       return reponseJson_(reponse);
@@ -1880,6 +2045,12 @@ if (donnees.action === "listerQuiz") {
     }
     if (donnees.action === "enregistrerTentative") {
       return reponseJson_({ succes:true, ...enregistrerTentative_(donnees) });
+    }
+    if (donnees.action === "collectionFamille") {
+      return reponseJson_({succes:true,collection:collectionFamille_()});
+    }
+    if (donnees.action === "choisirRecompense") {
+      return reponseJson_({succes:true,collection:choisirRecompense_(donnees)});
     }
     if (donnees.action === "progressionCours") {
       return reponseJson_({ succes:true, progression:progressionCours_(donnees) });
@@ -2764,6 +2935,7 @@ function supprimerCours_(donnees) {
       // ou de génération qui pourrait encore y publier un fichier.
       if(["REANALYSE_"+id,"BANQUE_EN_COURS_V2_"+id].some(k=>
           JSON.parse(props.getProperty(k)||"null")?.jusqua>Date.now()))throw erreurLot_("BANQUE_EN_COURS");
+      protegerRecompensesAvantSuppression_(props,dossier,id);
       fichiers=quizActifsLiesAuCours_(props,id);
       operation={titre:ctx.manifeste.cours.titre,dossierId:dossier.getId(),fichiersIds:fichiers.map(f=>f.getId())};
       const contenu=JSON.stringify(operation);
