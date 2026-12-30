@@ -3165,6 +3165,17 @@ function installerProduction() {
   if (ScriptApp.getService().getUrl()) {
     throw new Error("Installer dans un nouveau projet avant le déploiement.");
   }
+  return installerProduction_(false);
+}
+
+// Le projet historique Révis’Facile-Automatisation peut aussi être conservé.
+// Les trois anciens identifiants Drive restent sauvegardés, sans toucher aux fichiers.
+// N'exécuter qu'en pause de service : les déploiements partagent les propriétés.
+function installerProductionExistante() {
+  return installerProduction_(true);
+}
+
+function installerProduction_(existant) {
   return avecVerrouSessions_(props => {
     configurationSessions_(props);
     if (!String(props.getProperty("GEMINI_API_KEY") || "").trim()) {
@@ -3176,8 +3187,24 @@ function installerProduction() {
       return;
     }
     const autorisees = ["CODE_ACCES", "SESSION_SECRET", "GEMINI_API_KEY", "PRODUCTION_RACINE_ID"];
-    if (props.getKeys().some(cle => !autorisees.includes(cle))) {
-      throw new Error("Ce projet possède déjà une configuration. Crée un nouveau projet distinct de TEST et de l’ancienne version.");
+    if (existant) autorisees.push(...clesDossiers, "PRODUCTION_ANCIENS_DOSSIERS");
+    const inattendues = props.getKeys().filter(cle => !autorisees.includes(cle));
+    if (inattendues.length) {
+      // Ne pas effacer de propriétés inconnues ni réutiliser un serveur TEST.
+      throw new Error("Ce projet possède déjà une configuration non prévue. Propriétés à vérifier : " + inattendues.join(", "));
+    }
+    let anciens = null;
+    if (existant) {
+      anciens = Object.fromEntries(clesDossiers.map(cle => [cle, props.getProperty(cle)]));
+      if (Object.values(anciens).some(id => !id) || new Set(Object.values(anciens)).size !== 3) {
+        throw new Error("Les trois anciens identifiants Drive doivent être présents et distincts.");
+      }
+      const sauvegarde = props.getProperty("PRODUCTION_ANCIENS_DOSSIERS");
+      if (sauvegarde && sauvegarde !== JSON.stringify(anciens)) {
+        throw new Error("Les anciens identifiants ont changé depuis le début de l’installation.");
+      }
+      // Sauvegarder exclusivement les identifiants de dossier, jamais les secrets.
+      if (!sauvegarde) props.setProperty("PRODUCTION_ANCIENS_DOSSIERS", JSON.stringify(anciens));
     }
     const nomRacine = "Révis’Facile — Production";
     let racine;
@@ -3191,6 +3218,9 @@ function installerProduction() {
       // Ne jamais rechercher ou réutiliser un dossier existant par son nom.
       racine = DriveApp.createFolder(nomRacine);
       props.setProperty("PRODUCTION_RACINE_ID", racine.getId());
+    }
+    if (anciens && Object.values(anciens).includes(racine.getId())) {
+      throw new Error("Le dossier de production ne doit pas être un ancien dossier.");
     }
     const noms = ["Cours à traiter", "Questionnaires", "Archives"];
     const actifs = iterateur => {
@@ -3209,7 +3239,8 @@ function installerProduction() {
       const presents = actifs(racine.getFoldersByName(nom));
       if (presents.length > 1) throw new Error("Sous-dossier ambigu : " + nom);
       const enfant = presents[0] || racine.createFolder(nom);
-      if (actifs(enfant.getFiles()).length || actifs(enfant.getFolders()).length) {
+      if ((anciens && Object.values(anciens).includes(enfant.getId())) ||
+          actifs(enfant.getFiles()).length || actifs(enfant.getFolders()).length) {
         throw new Error("Un sous-dossier contient déjà des données. Aucun fichier ne sera effacé.");
       }
       return enfant;
@@ -3221,5 +3252,6 @@ function installerProduction() {
       REVIS_FACILE_PRODUCTION: "oui"
     });
     Logger.log("Installation terminée : les trois dossiers sont vides et la collection démarrera à zéro.");
+    if (existant) Logger.log("Les anciens identifiants Drive restent conservés dans PRODUCTION_ANCIENS_DOSSIERS.");
   });
 }

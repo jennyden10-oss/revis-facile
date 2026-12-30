@@ -272,6 +272,31 @@ if (process.env.TEST_SERVEUR_KIT !== "1") {
   assert.equal(collection.gouttes,0);
   assert.equal(collection.catalogue.filter(e=>e.debloque).length,3);
   console.log("OK — installation production séparée, dossiers vides, refus de réinstallation et collection à zéro");
+  const migration = environnement();
+  const old = Object.fromEntries(["DOSSIER_COURS","DOSSIER_QUIZ","DOSSIER_TRAITES"].map(cle=>[cle,migration.props.get(cle)]));
+  const anciennePhoto=migration.entree.createFile("ancienne-photo.txt","à conserver","text/plain");
+  const ancienQuiz=migration.quiz.createFile("ancien-quiz.json","{}","application/json");
+  migration.pannes.dejaDeployee=true;
+  assert.throws(()=>migration.contexte.installerProductionExistante(),/configuration non prévue/);
+  migration.props.delete("REVIS_FACILE_PREPRODUCTION");
+  migration.props.set("COLLECTION_FICHIER_ID","collection-existante");
+  assert.throws(()=>migration.contexte.installerProductionExistante(),/configuration non prévue/);
+  migration.props.delete("COLLECTION_FICHIER_ID");
+  migration.contexte.installerProductionExistante();
+  assert.deepEqual(JSON.parse(migration.props.get("PRODUCTION_ANCIENS_DOSSIERS")),old);
+  assert(!anciennePhoto.isTrashed() && !ancienQuiz.isTrashed());
+  assert.equal(migration.entree.getFiles().next().getId(),anciennePhoto.getId());
+  assert.equal(migration.quiz.getFiles().next().getId(),ancienQuiz.getId());
+  assert(Object.keys(old).every(cle=>migration.props.get(cle)!==old[cle]));
+  const nouveaux = migration.dossiers.size;
+  migration.contexte.installerProductionExistante();
+  assert.equal(migration.dossiers.size,nouveaux);
+  const connectee=migration.appeler("connexion",{codeAcces:"code fictif"});
+  assert(connectee.succes);
+  assert.deepEqual(migration.appeler("listerCoursAnalyse",{jeton:connectee.jeton}).cours,[]);
+  assert.deepEqual(migration.appeler("listerQuiz",{jeton:connectee.jeton}).questionnaires,[]);
+  assert.equal(migration.appeler("collectionFamille",{jeton:connectee.jeton}).collection.gouttes,0);
+  console.log("OK — projet historique réutilisé : anciens dossiers intacts, références sauvegardées, départ à zéro");
 }
 
 const { appeler, dossiers, entree, quiz, archives, pannes, requetes, corrections, cache, props, contexte, simulerPendantGemini } = environnement();
